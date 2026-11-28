@@ -21,8 +21,13 @@ public partial class ActivityLogWindow : Window
     private System.Collections.Specialized.NotifyCollectionChangedEventHandler? _handler;
     private ICollectionView? _logView;
 
-    public ActivityLogWindow()
+    private readonly LoggerService   _loggerService;
+    private readonly SettingsService _settingsService;
+
+    public ActivityLogWindow(LoggerService loggerService, SettingsService settingsService)
     {
+        _loggerService   = loggerService;
+        _settingsService = settingsService;
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         Loaded  += OnLoaded;
@@ -35,30 +40,30 @@ public partial class ActivityLogWindow : Window
             LogList.ScrollIntoView(LogList.Items[LogList.Items.Count - 1]);
     }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs eventArgs)
     {
         WindowCornerHelper.Apply(this);
 
-        _logView = CollectionViewSource.GetDefaultView(LoggerService.Instance.TodayEntries);
+        _logView = CollectionViewSource.GetDefaultView(_loggerService.TodayEntries);
         LogList.ItemsSource = _logView;
         LogFilterComboBox.SelectedIndex = 0;   // "情報"。SelectionChangedでApplyLogFilterが呼ばれる
 
         _handler = (_, _) =>
             Dispatcher.BeginInvoke(ScrollToBottom,
                 System.Windows.Threading.DispatcherPriority.Background);
-        LoggerService.Instance.TodayEntries.CollectionChanged += _handler;
+        _loggerService.TodayEntries.CollectionChanged += _handler;
 
         Dispatcher.BeginInvoke(ScrollToBottom,
             System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    private void OnClosed(object? sender, EventArgs e)
+    private void OnClosed(object? sender, EventArgs eventArgs)
     {
         if (_handler != null)
-            LoggerService.Instance.TodayEntries.CollectionChanged -= _handler;
+            _loggerService.TodayEntries.CollectionChanged -= _handler;
     }
 
-    private void LogFilterComboBox_Changed(object sender, SelectionChangedEventArgs e)
+    private void LogFilterComboBox_Changed(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (LogFilterComboBox.SelectedItem is ComboBoxItem item)
             ApplyLogFilter(item.Tag?.ToString() ?? DefaultLogFilterTag);
@@ -81,34 +86,34 @@ public partial class ActivityLogWindow : Window
         };
     }
 
-    private void SaveLogToFile_Click(object sender, RoutedEventArgs e)
+    private void SaveLogToFile_Click(object sender, RoutedEventArgs eventArgs)
     {
-        var count = LoggerService.Instance.SaveTodayLogToFile();
+        var count = _loggerService.SaveTodayLogToFile();
         AppLogger.Log(LogMsg.ActivityLogSavedToFile, null, count);
     }
 
-    private void ClearLog_Click(object sender, RoutedEventArgs e)
+    private void ClearLog_Click(object sender, RoutedEventArgs eventArgs)
     {
-        LoggerService.Instance.ClearTodayLog();
+        _loggerService.ClearTodayLog();
         AppLogger.Log(LogMsg.ActivityLogCleared);
     }
 
-    private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs eventArgs)
     {
         AppLogger.Log(LogMsg.LogFolderOpened);
-        var dir = Path.Combine(SettingsService.Instance.AppDataDir, AppConstants.DirLogs);
+        var dir = Path.Combine(_settingsService.AppDataDir, AppConstants.DirLogs);
         Directory.CreateDirectory(dir);
-        Process.Start(new ProcessStartInfo(WindowsExplorer, dir) { UseShellExecute = true });
+        using var explorerProcess = Process.Start(new ProcessStartInfo(WindowsExplorer, dir) { UseShellExecute = true });
     }
 
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.CaptionDragOnPress(this, e);
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.CaptionDragOnPress(this, eventArgs);
 
-    private void TitleBar_Close(object sender, RoutedEventArgs e)
+    private void TitleBar_Close(object sender, RoutedEventArgs eventArgs)
         => Close();
 
-    private void ActivityLogWindow_KeyDown(object sender, KeyEventArgs e)
+    private void ActivityLogWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) Close();
+        if (eventArgs.Key == Key.Escape) Close();
     }
 }

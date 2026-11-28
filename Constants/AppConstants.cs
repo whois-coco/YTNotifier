@@ -3,7 +3,7 @@ namespace YTNotifier.Constants;
 internal static class AppConstants
 {
     public const string AppName          = "YTNotifier";
-    public const string AppVersion       = "0.9.6";
+    public const string AppVersion       = "0.9.7";
     public const string DirLogs          = "logs";
     public const string DirSounds        = "Sounds";
     public const string FileApiKey              = "api_key.dat";
@@ -30,6 +30,12 @@ internal static class AppConstants
     /// <summary>全曜日ビットマスク（bit0=日〜bit6=土）</summary>
     public const int AllDaysMask = 0b1111111;
 
+    /// <summary>曜日指定なし（旧形式の全曜日）。読み込み時に AllDaysMask へ変換するが、計算では念のため全曜日として扱う</summary>
+    public const int LegacyAllDaysValue = 0;
+
+    /// <summary>曜日1文字の並び（日〜土）。DayOfWeek の数値（日=0〜土=6）と、曜日ビットマスクのビット位置（bit0=日〜bit6=土）の両方と同じ順</summary>
+    public const string WeekdayChars = "日月火水木金土";
+
     /// <summary>無効化されたコントロールの不透明度</summary>
     public const double DisabledControlOpacity = 0.3;
 
@@ -46,6 +52,15 @@ internal static class AppConstants
 
     /// <summary>レポートの集計対象日数（履歴の保持期間と、レポート表示の日数の双方で使う）</summary>
     public const int ReportDays = 7;
+
+    /// <summary>1週間の日数</summary>
+    public const int DaysPerWeek = 7;
+
+    /// <summary>ログ保持期間の「無制限」（削除しない）を表す値</summary>
+    public const int LogRetentionUnlimitedDays = -1;
+
+    /// <summary>時間指定の監視間隔で「30秒」を表す保存値（IntervalMinutes == 0）</summary>
+    public const int FocusSlotThirtySecondIntervalMinutes = 0;
 
     /// <summary>API使用量バーの端のセグメントに付ける角丸</summary>
     public const double QuotaBarCornerRadius = 4;
@@ -87,8 +102,12 @@ internal static class AppConstants
 
     /// <summary>現在のクォータ日付キー（太平洋時間の日付）を返す</summary>
     public static string GetQuotaDayKey()
+        => GetQuotaDayKey(DateTime.UtcNow);
+
+    /// <summary>指定した UTC 時刻を「今」として、クォータ日付キー（太平洋時間の日付）を返す</summary>
+    public static string GetQuotaDayKey(DateTime utcNow)
     {
-        var nowPt = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, _pacificTz);
+        var nowPt = TimeZoneInfo.ConvertTimeFromUtc(utcNow, _pacificTz);
         return nowPt.Date.ToString("yyyy-MM-dd");
     }
 }

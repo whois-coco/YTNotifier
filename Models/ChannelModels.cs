@@ -158,7 +158,7 @@ public class ChannelInfo
     /// <summary>
     /// このチャンネルの旧来の監視モード設定（MonitorMode / Focus* / LowFreq*）から、
     /// 指定種別の既定 FocusSlot を1つ生成する。FocusSlots 初期化時の変換ルールとして
-    /// SettingsService（データ移行）と ChannelDetailWindow（詳細画面）で共用する。
+    /// ChannelMigrator（データ移行）と ChannelSettingsEditService（チャンネル詳細画面の設定編集）で共用する。
     /// </summary>
     public FocusSlot CreateDefaultFocusSlot(VideoKind kind) => MonitorMode switch
     {

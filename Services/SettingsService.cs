@@ -7,14 +7,31 @@ namespace YTNotifier.Services;
 /// <summary>
 /// 保存系サービスの中核。設定値（config.json）の読み書きと、
 /// 各ストア（チャンネル／実行状態／表示キャッシュ／集計／バックアップ）の保持・読み込みの指揮を担当する。
+/// 保存先フォルダと現在時刻の取得元はコンストラクタで受け取る（アプリ本体は既定の場所と実際の時刻。テストでは一時フォルダと固定した時計を渡す）。
 /// </summary>
 public class SettingsService
 {
     private const int StateWriteIntervalMs = 60 * 60 * 1000; // 1時間（スナップショット2種の定期保存）
     private const int ProgressWriteIntervalMs = 30 * 1000;   // 30秒（監視進捗 state.json のまとめ書き）
 
-    private static readonly Lazy<SettingsService> _lazy = new(() => new SettingsService());
-    public static SettingsService Instance => _lazy.Value;
+    /// <summary>登録前に使われたときの例外の文言</summary>
+    private const string NotRegisteredMessage = "設定サービスは起動処理で登録される前に使われました";
+
+    /// <summary>2回目の登録をしようとしたときの例外の文言</summary>
+    private const string AlreadyRegisteredMessage = "設定サービスはすでに登録されています";
+
+    private static SettingsService? _instance;
+
+    /// <summary>アプリ全体で使う設定サービス。起動処理で登録される</summary>
+    public static SettingsService Instance
+        => _instance ?? throw new InvalidOperationException(NotRegisteredMessage);
+
+    /// <summary>起動処理から1回だけ呼び、アプリ全体で使う設定サービスを登録する</summary>
+    internal static void RegisterInstance(SettingsService instance)
+    {
+        if (_instance != null) throw new InvalidOperationException(AlreadyRegisteredMessage);
+        _instance = instance;
+    }
 
     private readonly SettingsFileStore _fileStore;
 
@@ -48,9 +65,20 @@ public class SettingsService
     // 自動バックアップ用の _dirty とは用途が異なるため別変数として持つ
     private volatile bool _progressDirty = false;
 
-    private SettingsService()
+    // 設定類（設定・チャンネル・カテゴリ・休眠カテゴリ）に未書き出しの変更があることを示す。
+    // 自動バックアップ用の _dirty・監視進捗用の _progressDirty とは用途が異なるため別変数として持つ
+    private volatile bool _settingsFilesUnsaved = false;
+
+    /// <summary>
+    /// 現在時刻の取得元。アプリ本体は実際の時刻（TimeProvider.System）、テストでは固定した時計を渡す。
+    /// 集計のストア（UsageStatsStore）が日付の切り替わり・古い記録の整理の判定に使う
+    /// </summary>
+    internal TimeProvider TimeProvider { get; }
+
+    internal SettingsService(string appDataDir, TimeProvider timeProvider)
     {
-        _fileStore = new SettingsFileStore();
+        TimeProvider = timeProvider;
+        _fileStore   = new SettingsFileStore(appDataDir);
 
         Channels      = new ChannelStore(_fileStore, this);
         MonitorState  = new MonitorStateStore(_fileStore, this);
@@ -61,13 +89,21 @@ public class SettingsService
         _stateTimer = new System.Threading.Timer(
             _ => SaveSnapshotsInternal(), null, StateWriteIntervalMs, StateWriteIntervalMs);
         _progressTimer = new System.Threading.Timer(
-            _ => SaveProgressIfDirty(), null, ProgressWriteIntervalMs, ProgressWriteIntervalMs);
+            _ =>
+            {
+                SaveProgressIfDirty();
+                SaveSettingsFilesIfUnsaved();
+            }, null, ProgressWriteIntervalMs, ProgressWriteIntervalMs);
     }
 
     // ===== ダーティフラグ =====
 
     /// <summary>チャンネル/カテゴリ/設定の変更時に呼ぶ（VideoIDなど監視系は除く）</summary>
-    public void MarkDirty() => _dirty = true;
+    public void MarkDirty()
+    {
+        _dirty                = true;
+        _settingsFilesUnsaved = true;
+    }
 
     /// <summary>自動バックアップ用ダーティフラグが立っているか（バックアップサービスから参照する）</summary>
     internal bool IsDirty => _dirty;
@@ -83,8 +119,20 @@ public class SettingsService
 
     // ===== 読み込みの指揮 =====
 
+    /// <summary>今回の読み込みで失敗があったか（自動バックアップを空の内容で上書きしないために使う）</summary>
+    internal bool HasLoadFailure { get; private set; }
+
+    /// <summary>読み込み失敗を記録し、壊れたファイルを残す</summary>
+    internal void RecordLoadFailure(string path, string context, Exception exception)
+    {
+        _fileStore.WriteSaveError(context, exception.Message);
+        _fileStore.PreserveCorruptedFile(path);
+        HasLoadFailure = true;
+    }
+
     public void Load()
     {
+        HasLoadFailure = false;
         LoadSettings();
         Channels.LoadChannels();
         Channels.LoadCategories();
@@ -118,12 +166,12 @@ public class SettingsService
                     json = jobj.ToString(Newtonsoft.Json.Formatting.None);
                 }
 
-                Settings = JsonConvert.DeserializeObject<AppSettings>(json) ?? new AppSettings();
+                Settings = SettingsFileStore.DeserializeRequired<AppSettings>(json);
             }
         }
         catch (Exception ex)
         {
-            _fileStore.WriteSaveError("LoadSettings", ex.Message);
+            RecordLoadFailure(_fileStore.ConfigPath, "LoadSettings", ex);
             Settings = new AppSettings();
         }
 
@@ -168,7 +216,7 @@ public class SettingsService
         _progressTimer.Change(Timeout.Infinite, Timeout.Infinite);
         SaveSettingsInternal();
         Channels.SaveChannelsInternal();
-        Channels.SaveCategoriesInternal();
+        Channels.SaveCategoriesInternal(markDirty: false);
         Channels.SaveDormantCategoriesInternal(markDirty: false);
         MonitorState.SaveStateInternal();
         RecentUploads.SaveRecentUploadsInternal();
@@ -190,7 +238,44 @@ public class SettingsService
     private void SaveProgressIfDirty()
     {
         if (!_progressDirty) return;
+        SaveProgressNow();
+    }
+
+    /// <summary>監視進捗（state.json）を今すぐファイルへ書き出す</summary>
+    internal void SaveProgressNow()
+    {
         _progressDirty = false;
         MonitorState.SaveStateInternal();
+    }
+
+    /// <summary>
+    /// 設定類に未書き出しの変更がある場合だけ、設定・チャンネル・カテゴリ・休眠カテゴリを書き出す（進捗用タイマー）。
+    /// 設定値は画面スレッドで書き換えられるため、書き出しも画面スレッドで行う（待ち合わせはしない）。
+    /// 書き出し中に起きた変更を取りこぼさないよう、フラグは保存より先に落とす。
+    /// </summary>
+    private void SaveSettingsFilesIfUnsaved()
+    {
+        if (!_settingsFilesUnsaved) return;
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null) return;
+
+        _settingsFilesUnsaved = false;
+        dispatcher.InvokeAsync(WriteSettingsFiles);
+    }
+
+    /// <summary>設定・チャンネル・カテゴリ・休眠カテゴリの未書き出し分を今すぐファイルへ書き出す。画面スレッドから呼ぶ</summary>
+    internal void SaveSettingsFilesNow()
+    {
+        _settingsFilesUnsaved = false;
+        WriteSettingsFiles();
+    }
+
+    /// <summary>設定・チャンネル・カテゴリ・休眠カテゴリをファイルへ書き出す（自動バックアップの印は立てない）</summary>
+    private void WriteSettingsFiles()
+    {
+        SaveSettingsInternal();
+        Channels.SaveChannelsInternal();
+        Channels.SaveCategoriesInternal(markDirty: false);
+        Channels.SaveDormantCategoriesInternal(markDirty: false);
     }
 }

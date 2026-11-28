@@ -72,12 +72,12 @@ public static class GeminiSummaryService
     };
 
     /// <summary>動画IDを元に Gemini API へ要約をリクエストする（onChunk が渡された場合、受信済みテキストを都度通知する）</summary>
-    public static async Task<GeminiSummaryResult> SummarizeVideoAsync(string apiKey, string videoId, Action<string>? onChunk = null)
+    public static async Task<GeminiSummaryResult> SummarizeVideoAsync(string apiKey, string videoId, UsageStatsStore usageStats, Action<string>? onChunk = null)
     {
         try
         {
             AppLogger.Log(LogMsg.GeminiSummaryRequested, null, videoId);
-            SettingsService.Instance.UsageStats.AddGeminiRequest();
+            usageStats.AddGeminiRequest();
 
             using var client = new Client(apiKey: apiKey, httpOptions: new HttpOptions
             {

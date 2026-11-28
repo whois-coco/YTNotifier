@@ -11,20 +11,6 @@ namespace YTNotifier.Services;
 internal static class ChannelMigrator
 {
     /// <summary>
-    /// 期限切れ（GraceRemaining == -1）の猶予エントリを掃除する。
-    /// </summary>
-    public static bool CleanupExpiredGraceEntries(List<ChannelInfo> channels)
-    {
-        bool cleaned = false;
-        foreach (var ch in channels)
-        {
-            if (ch.State.PendingLives.RemoveAll(p => p.GraceRemaining == -1) > 0) cleaned = true;
-            if (ch.State.PendingPremieres.RemoveAll(p => p.GraceRemaining == -1) > 0) cleaned = true;
-        }
-        return cleaned;
-    }
-
-    /// <summary>
     /// NotifyUpcoming が false（旧デフォルト）のチャンネルを null（グローバルに従う）に変換する。
     /// </summary>
     public static bool MigrateNotifyUpcomingToNullable(List<ChannelInfo> channels)
@@ -85,7 +71,7 @@ internal static class ChannelMigrator
     /// <summary>
     /// 旧来の単一 MonitorMode（Normal/LowFreq/Focus 単一スロット）を
     /// 動画/Short/ライブ別の3スロット形式（FocusSlots）に一括移行する（初回のみ）。
-    /// ChannelDetailWindow コンストラクタの変換ロジックと同じ規則を使用。
+    /// ChannelSettingsEditService.BuildKindSlotGroups（チャンネル詳細画面の種別ごとのスロット組み立て）と同じ規則を使用。
     /// また、並び順（0=動画/1=Short/2=ライブ）で種別を決めていた旧データは NotifyKind を並び順どおりに補正する。
     /// </summary>
     public static bool MigrateChannelsToFocusSlots(List<ChannelInfo> channels)
@@ -93,10 +79,10 @@ internal static class ChannelMigrator
         bool migrated = false;
         VideoKind[] defaultKinds = { VideoKind.Video, VideoKind.Short, VideoKind.Live };
 
-        // Days == 0（旧・全曜日）を 127（全ビット）に変換
+        // Days == LegacyAllDaysValue（旧・全曜日）を AllDaysMask（全ビット）に変換
         foreach (var ch in channels)
         {
-            foreach (var slot in ch.FocusSlots.Where(s => s.SlotMode == MonitorMode.Focus && s.Days == 0))
+            foreach (var slot in ch.FocusSlots.Where(s => s.SlotMode == MonitorMode.Focus && s.Days == AppConstants.LegacyAllDaysValue))
             {
                 slot.Days = AppConstants.AllDaysMask;
                 migrated = true;

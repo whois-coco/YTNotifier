@@ -16,7 +16,7 @@ namespace YTNotifier.Views;
 
 public partial class AddChannelWindow : Window
 {
-    private readonly YouTubeApiClient _youtubeClient = new();
+    private readonly YouTubeApiClient _youtubeClient;
     // 追加候補。チャンネルが見つかり、かつ未登録の場合だけ保持する（登録済み・見つからない・エラー時は null）
     private ChannelInfo? _previewChannel;
     // 二重実行防止：検索中／追加処理中（確認ダイアログ表示中を含む）
@@ -55,8 +55,14 @@ public partial class AddChannelWindow : Window
     private static readonly Thickness DetailTabPadding      = new(14, 0, 14, 0);
     private static readonly Thickness DetailTabUnderline    = new(0, 0, 0, 2);
 
-    public AddChannelWindow(Action? onChannelAdded = null, bool isDormant = false)
+    private readonly SettingsService _settingsService;
+    private readonly MonitorService  _monitorService;
+
+    public AddChannelWindow(SettingsService settingsService, MonitorService monitorService, Action? onChannelAdded = null, bool isDormant = false)
     {
+        _settingsService = settingsService;
+        _monitorService  = monitorService;
+        _youtubeClient   = new YouTubeApiClient(_settingsService);
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         WindowCornerHelper.ApplyOnLoaded(this);
@@ -64,7 +70,7 @@ public partial class AddChannelWindow : Window
         _isDormant      = isDormant;
 
         // 連続追加モードの前回値を復元（デフォルトON）
-        ContinuousAddCheckBox.IsChecked = SettingsService.Instance.Settings.ContinuousAddMode;
+        ContinuousAddCheckBox.IsChecked = _settingsService.Settings.ContinuousAddMode;
 
         // カテゴリコンボボックスを初期化
         PopulateCategoryComboBox();
@@ -84,7 +90,7 @@ public partial class AddChannelWindow : Window
 
     private void PopulateCategoryComboBox()
     {
-        var svc          = SettingsService.Instance;
+        var svc          = _settingsService;
         var noCategoryMode = svc.Settings.NoCategoryMode;
 
         CategoryComboBox.Items.Clear();
@@ -108,7 +114,7 @@ public partial class AddChannelWindow : Window
         CategoryComboBox.ToolTip   = noCategoryMode ? "カテゴリなし表示モードが有効なため選択できません" : null;
     }
 
-    private void NewCategoryButton_Click(object sender, RoutedEventArgs e)
+    private void NewCategoryButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         AppLogger.Log(LogMsg.AddChannelNewCategoryPanelOpened);
         NewCategoryPanel.Visibility = Visibility.Visible;
@@ -116,27 +122,27 @@ public partial class AddChannelWindow : Window
         NewCategoryInput.Focus();
     }
 
-    private void NewCategoryCancel_Click(object sender, RoutedEventArgs e)
+    private void NewCategoryCancel_Click(object sender, RoutedEventArgs eventArgs)
     {
         NewCategoryPanel.Visibility = Visibility.Collapsed;
         NewCategoryInput.Text       = "";
     }
 
-    private void NewCategoryConfirm_Click(object sender, RoutedEventArgs e)
+    private void NewCategoryConfirm_Click(object sender, RoutedEventArgs eventArgs)
     {
         CreateNewCategory();
     }
 
-    private void NewCategoryInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void NewCategoryInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs eventArgs)
     {
-        if (e.Key == System.Windows.Input.Key.Enter)
+        if (eventArgs.Key == System.Windows.Input.Key.Enter)
         {
             CreateNewCategory();
         }
-        if (e.Key == System.Windows.Input.Key.Escape)
+        if (eventArgs.Key == System.Windows.Input.Key.Escape)
         {
-            NewCategoryCancel_Click(sender, e);
-            e.Handled = true;
+            NewCategoryCancel_Click(sender, eventArgs);
+            eventArgs.Handled = true;
         }
     }
 
@@ -145,7 +151,7 @@ public partial class AddChannelWindow : Window
         var name = NewCategoryInput.Text.Trim();
         if (string.IsNullOrEmpty(name)) return;
 
-        var svc = SettingsService.Instance;
+        var svc = _settingsService;
         var cat = _isDormant ? svc.Channels.AddDormantCategory(name) : svc.Channels.AddCategory(name);
         AppLogger.Log(LogMsg.CategoryAdded, null, name);
         NewCategoryPanel.Visibility = Visibility.Collapsed;
@@ -158,21 +164,21 @@ public partial class AddChannelWindow : Window
         if (item != null) CategoryComboBox.SelectedItem = item;
     }
 
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.CaptionDragOnPress(this, e);
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.CaptionDragOnPress(this, eventArgs);
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    private void CloseButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         AppLogger.Log(LogMsg.AddChannelWindowClosed);
         Close();
     }
 
-    private void AddChannelWindow_KeyDown(object sender, KeyEventArgs e)
+    private void AddChannelWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) CloseButton_Click(sender, e);
+        if (eventArgs.Key == Key.Escape) CloseButton_Click(sender, eventArgs);
     }
 
-    private void ChannelInputBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    private void ChannelInputBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs eventArgs)
     {
         if (ChannelInputPlaceholder != null)
             ChannelInputPlaceholder.Visibility =
@@ -223,7 +229,7 @@ public partial class AddChannelWindow : Window
         UpdateSearchOrAddButton();
     }
 
-    private void PasteButton_Click(object sender, RoutedEventArgs e)
+    private void PasteButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         var text = System.Windows.Clipboard.GetText()?.Trim();
         if (!string.IsNullOrEmpty(text))
@@ -234,15 +240,14 @@ public partial class AddChannelWindow : Window
         AppLogger.Log(LogMsg.AddChannelPasteClicked);
     }
 
-    private void ContinuousAddCheckBox_Changed(object sender, RoutedEventArgs e)
+    private void ContinuousAddCheckBox_Changed(object sender, RoutedEventArgs eventArgs)
     {
         var enabled = ContinuousAddCheckBox.IsChecked == true;
-        SettingsService.Instance.Settings.ContinuousAddMode = enabled;
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(LogMsg.ContinuousAddModeChanged, null, AppLogger.OnOffText(enabled));
+        SettingsChangeService.Apply(_settingsService, settings => settings.ContinuousAddMode = enabled,
+            LogMsg.ContinuousAddModeChanged, AppLogger.OnOffText(enabled));
     }
 
-    private void SearchOrAddButton_Click(object sender, RoutedEventArgs e)
+    private void SearchOrAddButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         // 候補ありなら追加、それ以外なら検索
         if (_previewChannel != null)
@@ -268,14 +273,11 @@ public partial class AddChannelWindow : Window
         _isSearching = true;
         UpdateSearchOrAddButton();
 
-        PreviewStatusText.Text       = "🔍 チャンネル情報を取得中...";
-        PreviewThumbnail.Visibility  = Visibility.Collapsed;
-        PreviewEmptyState.Visibility = Visibility.Visible;
-        ExpandedArea.Visibility      = Visibility.Collapsed;
+        ShowSearchingState();
 
         try
         {
-            if (string.IsNullOrEmpty(SettingsService.Instance.Settings.ApiKey))
+            if (string.IsNullOrEmpty(_settingsService.Settings.ApiKey))
             {
                 PreviewStatusText.Text = "⚠ APIキーが設定されていません。";
                 return;
@@ -294,50 +296,16 @@ public partial class AddChannelWindow : Window
 
             if (!string.IsNullOrEmpty(fetchedChannel.ThumbnailUrl))
             {
-                try
-                {
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.UriSource        = new Uri(fetchedChannel.ThumbnailUrl);
-                    bmp.CacheOption      = BitmapCacheOption.OnLoad;
-                    bmp.DecodePixelWidth = PreviewIconDecodeWidth;
-                    bmp.EndInit();
-                    PreviewThumbnail.Source      = bmp;
-                    PreviewThumbnail.Visibility  = Visibility.Visible;
-                    PreviewEmptyState.Visibility = Visibility.Collapsed;
-                }
-                catch (Exception ex) { AppLogger.Log(LogMsg.AddChannelPreviewIconFailed, null, ex.Message); }
+                ShowPreviewThumbnail(fetchedChannel.ThumbnailUrl);
             }
 
-            var exists = SettingsService.Instance.Channels.GetChannelsSnapshot().Any(c => c.ChannelId == fetchedChannel.ChannelId);
-            PreviewStatusText.Text = exists
-                ? "⚠ このチャンネルは既に追加されています。"
-                : "✅ 見つかりました。";
-            var brushKey = exists ? "WarningBrush" : "SuccessBrush";
-            PreviewStatusText.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+            var exists = _settingsService.Channels.GetChannelsSnapshot().Any(c => c.ChannelId == fetchedChannel.ChannelId);
+            ShowSearchResultStatus(exists);
 
             // 未登録の場合だけ候補として保持し、拡張エリアを表示
             if (!exists)
             {
-                _previewChannel = fetchedChannel;
-                PopulateCategoryComboBox();
-                _notifyVideo = true;
-                _notifyShort = true;
-                _notifyLive  = true;
-                RefreshKindToggleIcon(0);
-                RefreshKindToggleIcon(1);
-                RefreshKindToggleIcon(2);
-                BuildDetailTabUI();
-                SelectDetailTab(0);
-                ExpandedArea.Visibility = Visibility.Visible;
-
-                CheckTargetPanel.IsEnabled = !_isDormant;
-                CheckTargetPanel.Opacity   = _isDormant ? DimmedOpacity : 1.0;
-                CheckTargetPanel.ToolTip   = _isDormant ? DormantKindMonitoringUnavailableTooltip : null;
-
-                DetailExpander.IsEnabled = !_isDormant;
-                DetailExpander.Opacity   = _isDormant ? DimmedOpacity : 1.0;
-                DetailExpander.ToolTip   = _isDormant ? DormantKindMonitoringUnavailableTooltip : null;
+                ShowCandidate(fetchedChannel);
             }
         }
         catch (Exception ex)
@@ -353,6 +321,67 @@ public partial class AddChannelWindow : Window
         }
     }
 
+    /// <summary>検索開始時の表示（取得中の文言・アイコンプレビューを初期表示へ・拡張エリアを閉じる）</summary>
+    private void ShowSearchingState()
+    {
+        PreviewStatusText.Text       = "🔍 チャンネル情報を取得中...";
+        PreviewThumbnail.Visibility  = Visibility.Collapsed;
+        PreviewEmptyState.Visibility = Visibility.Visible;
+        ExpandedArea.Visibility      = Visibility.Collapsed;
+    }
+
+    /// <summary>見つかったチャンネルのアイコンをプレビューに表示する（読み込みに失敗したら記録だけ残して初期表示のまま）</summary>
+    private void ShowPreviewThumbnail(string thumbnailUrl)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource        = new Uri(thumbnailUrl);
+            bmp.CacheOption      = BitmapCacheOption.OnLoad;
+            bmp.DecodePixelWidth = PreviewIconDecodeWidth;
+            bmp.EndInit();
+            PreviewThumbnail.Source      = bmp;
+            PreviewThumbnail.Visibility  = Visibility.Visible;
+            PreviewEmptyState.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex) { AppLogger.Log(LogMsg.AddChannelPreviewIconFailed, null, ex.Message); }
+    }
+
+    /// <summary>検索結果の文言と色（登録済みなら警告、未登録なら成功）</summary>
+    private void ShowSearchResultStatus(bool exists)
+    {
+        PreviewStatusText.Text = exists
+            ? "⚠ このチャンネルは既に追加されています。"
+            : "✅ 見つかりました。";
+        var brushKey = exists ? "WarningBrush" : "SuccessBrush";
+        PreviewStatusText.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+    }
+
+    /// <summary>未登録のチャンネルを候補として保持し、種別トグル・詳細設定を初期化して拡張エリアを表示する</summary>
+    private void ShowCandidate(ChannelInfo fetchedChannel)
+    {
+        _previewChannel = fetchedChannel;
+        PopulateCategoryComboBox();
+        _notifyVideo = true;
+        _notifyShort = true;
+        _notifyLive  = true;
+        RefreshKindToggleIcon(0);
+        RefreshKindToggleIcon(1);
+        RefreshKindToggleIcon(2);
+        BuildDetailTabUI();
+        SelectDetailTab(0);
+        ExpandedArea.Visibility = Visibility.Visible;
+
+        CheckTargetPanel.IsEnabled = !_isDormant;
+        CheckTargetPanel.Opacity   = _isDormant ? DimmedOpacity : 1.0;
+        CheckTargetPanel.ToolTip   = _isDormant ? DormantKindMonitoringUnavailableTooltip : null;
+
+        DetailExpander.IsEnabled = !_isDormant;
+        DetailExpander.Opacity   = _isDormant ? DimmedOpacity : 1.0;
+        DetailExpander.ToolTip   = _isDormant ? DormantKindMonitoringUnavailableTooltip : null;
+    }
+
     private async void AddChannel()
     {
         if (_isAdding || _previewChannel == null) return;
@@ -362,75 +391,44 @@ public partial class AddChannelWindow : Window
         SetChannelInputEnabled(false);
         UpdateSearchOrAddButton();
 
-        // カテゴリ設定（未選択または未設定 → null）
+        // 画面の入力値をチャンネルへ反映（未選択または未設定のカテゴリは null）
         var selectedCat = CategoryComboBox.SelectedItem as System.Windows.Controls.ComboBoxItem;
-        _previewChannel.CategoryId = selectedCat?.Tag as string;
-
-        // チェック対象設定
-        if (_isDormant)
+        ChannelAddService.ApplySettings(_previewChannel, new ChannelAddSettings
         {
-            _previewChannel.NotifyVideo = false;
-            _previewChannel.NotifyShort = false;
-            _previewChannel.NotifyLive  = false;
-        }
-        else
-        {
-            _previewChannel.NotifyVideo = _notifyVideo;
-            _previewChannel.NotifyShort = _notifyShort;
-            _previewChannel.NotifyLive  = _notifyLive;
-        }
-
-        // スロット設定を適用（Expander 開閉にかかわらず常に設定）
-        if (_detailTabPanels.Count == AppConstants.KindSlotCount)
-        {
-            _previewChannel.MonitorMode = MonitorMode.Focus;
-            _previewChannel.FocusSlots  = _detailTabPanels.SelectMany(p => p.GetSlots()).ToList();
-            if (_isDormant)
-            {
-                foreach (var slot in _previewChannel.FocusSlots) slot.IsEnabled = false;
-            }
-            else
-            {
-                // スロットの IsEnabled を種別（NotifyKind）ごとのチェック対象フラグと同期
-                foreach (var kindSlot in _previewChannel.FocusSlots)
-                {
-                    kindSlot.IsEnabled = kindSlot.NotifyKind switch
-                    {
-                        VideoKind.Short => _previewChannel.NotifyShort,
-                        VideoKind.Live  => _previewChannel.NotifyLive,
-                        _               => _previewChannel.NotifyVideo
-                    };
-                }
-            }
-        }
+            CategoryId  = selectedCat?.Tag as string,
+            IsDormant   = _isDormant,
+            NotifyVideo = _notifyVideo,
+            NotifyShort = _notifyShort,
+            NotifyLive  = _notifyLive,
+            FocusSlots  = _detailTabPanels.Count == AppConstants.KindSlotCount
+                ? _detailTabPanels.SelectMany(p => p.GetSlots()).ToList()
+                : null,
+        });
 
         // クォータ事前シミュレーション（休眠チャンネルはスキップ）
+        var adjustInterval = false;
         if (!_isDormant)
         {
-            var settings    = SettingsService.Instance.Settings;
-            var allChannels = SettingsService.Instance.Channels.GetChannelsSnapshot();
-            allChannels.Add(_previewChannel);
+            var estimate = ChannelAddService.EstimateQuotaAfterAdd(_previewChannel, _settingsService);
 
-            var daily = ApiQuotaHelper.EstimateDailyUnitsForChannels(settings.CheckIntervalMinutes, allChannels);
-            var pct   = daily * 100.0 / ApiQuotaHelper.DailyLimit;
-
-            if (daily > ApiQuotaHelper.DailyLimit)
+            if (estimate.WarningLevel == QuotaWarningLevel.Exceeded)
             {
-                var (_, recommended) = ApiQuotaHelper.ValidateInterval(settings.CheckIntervalMinutes, allChannels);
-                var msg = $"このチャンネルを追加すると、現在の監視間隔({settings.CheckIntervalMinutes}分)では\n" +
+                var currentInterval = _settingsService.Settings.CheckIntervalMinutes;
+                var msg = $"このチャンネルを追加すると、現在の監視間隔({currentInterval}分)では\n" +
                           $"1日のAPIクォータ({ApiQuotaHelper.DailyLimit:N0}ユニット)を超過します。\n\n" +
-                          $"推定使用量: {daily:N0} ユニット/日({pct:F0}%)\n" +
-                          $"追加すると監視間隔が {recommended}分 に変更されます";
+                          $"推定使用量: {estimate.DailyUnits:N0} ユニット/日({estimate.Percent:F0}%)\n" +
+                          $"追加すると監視間隔が {estimate.RecommendedIntervalMinutes}分 に変更されます";
                 if (ConfirmDialog.Show(this, "クォータ超過の警告", msg, "追加する") != true)
                 {
                     // 取りやめた場合は「追加」を押せる状態に戻す
                     EndAdding();
                     return;
                 }
+                adjustInterval = true;
             }
-            else if (pct >= ApiQuotaHelper.QuotaWarnLowThresholdPct)
+            else if (estimate.WarningLevel == QuotaWarningLevel.Caution)
             {
-                var msg = $"追加後のAPI推定使用量が {pct:F0}% になります。\n追加しますか？";
+                var msg = $"追加後のAPI推定使用量が {estimate.Percent:F0}% になります。\n追加しますか？";
                 if (ConfirmDialog.Show(this, "クォータ使用量の警告", msg, "追加する") != true)
                 {
                     // 取りやめた場合は「追加」を押せる状態に戻す
@@ -440,19 +438,7 @@ public partial class AddChannelWindow : Window
             }
         }
 
-        if (_isDormant) _previewChannel.IsDormant = true;
-
-        // UploadsPlaylistIdをAPIから取得（トピックチャンネル対応）
-        try
-        {
-            var uploadsPlaylistId = await _youtubeClient.GetUploadsPlaylistIdAsync(_previewChannel.ChannelId);
-            if (!string.IsNullOrEmpty(uploadsPlaylistId))
-                _previewChannel.State.UploadsPlaylistId = uploadsPlaylistId;
-        }
-        catch { /* 取得失敗時はUC→UU変換でフォールバック */ }
-
-        SettingsService.Instance.Channels.AddChannel(_previewChannel);
-        AppLogger.Log(LogMsg.ChannelAdded, _previewChannel.ChannelName);
+        await ChannelAddService.AddAsync(_previewChannel, _isDormant, adjustInterval, _youtubeClient, _settingsService, _monitorService);
         ChannelAdded = true;
         _onChannelAdded?.Invoke();
 
@@ -528,7 +514,7 @@ public partial class AddChannelWindow : Window
         if (_detailTabPanels.Count == AppConstants.KindSlotCount)
         {
             _detailTabPanels[idx].SetEnabled(value);
-            SetDetailTabBorderStyle(_detailTabPanels[idx], idx == _selectedDetailTab);
+            _detailTabPanels[idx].ApplyNavStyle(idx == _selectedDetailTab);
         }
     }
 
@@ -547,10 +533,7 @@ public partial class AddChannelWindow : Window
             ? (Brush)System.Windows.Application.Current.Resources["TextOnColorBrush"]
             : (Brush)System.Windows.Application.Current.Resources["TextMutedBrush"];
 
-        double canvasSize = kind == VideoKind.Live ? 24 : 22;
-        var (icon, setColor) = KindIconFactory.Build(kind, iconSize: 18, canvasSize: canvasSize);
-        setColor(color);
-        return icon;
+        return KindIconFactory.BuildToggleIcon(kind, color);
     }
 
     // ===== 詳細設定タブ =====
@@ -572,7 +555,7 @@ public partial class AddChannelWindow : Window
                 SlotMode   = MonitorMode.Normal,
                 IsEnabled  = kindEnabled[kindSlotIndex]
             };
-            var panel = new FocusTabPanel(new List<FocusSlot> { slot });
+            var panel = new FocusTabPanel(new List<FocusSlot> { slot }, _settingsService);
             panel.FixedKind = AppConstants.KindSlotKinds[kindSlotIndex];
             _detailTabPanels.Add(panel);
 
@@ -581,7 +564,7 @@ public partial class AddChannelWindow : Window
             panel.OnEnabledChanged = () =>
             {
                 SetKindToggleValue(capturedIdx, _detailTabPanels[capturedIdx].IsEnabled);
-                SetDetailTabBorderStyle(_detailTabPanels[capturedIdx], capturedIdx == _selectedDetailTab);
+                _detailTabPanels[capturedIdx].ApplyNavStyle(capturedIdx == _selectedDetailTab);
             };
 
             int idx    = kindSlotIndex;
@@ -598,7 +581,7 @@ public partial class AddChannelWindow : Window
             border.MouseLeftButtonUp += (_, _) => SelectDetailTab(idx);
             panel.NavBorder = border;
             panel.NavLabel  = lbl;
-            SetDetailTabBorderStyle(panel, false);
+            panel.ApplyNavStyle(false);
             DetailFocusTabNav.Children.Add(border);
         }
     }
@@ -607,28 +590,11 @@ public partial class AddChannelWindow : Window
     {
         _selectedDetailTab = idx;
         for (int tabIndex = 0; tabIndex < _detailTabPanels.Count; tabIndex++)
-            SetDetailTabBorderStyle(_detailTabPanels[tabIndex], tabIndex == idx);
+            _detailTabPanels[tabIndex].ApplyNavStyle(tabIndex == idx);
 
         DetailFocusTabContent.Children.Clear();
         _detailTabPanels[idx].ResetContent();
         DetailFocusTabContent.Children.Add(_detailTabPanels[idx].BuildContent());
         AppLogger.Log(LogMsg.AddChannelDetailTabSwitched, null, AppConstants.KindSlotLabels[idx]);
-    }
-
-    private static void SetDetailTabBorderStyle(FocusTabPanel tab, bool selected)
-    {
-        var res = System.Windows.Application.Current.Resources;
-        if (tab.NavBorder == null || tab.NavLabel == null) return;
-        tab.NavBorder.BorderBrush = selected
-            ? (Brush)res["PrimaryBrush"]
-            : Brushes.Transparent;
-        tab.NavLabel.Foreground = selected
-            ? (Brush)res["PrimaryBrush"]
-            : tab.IsEnabled
-                ? (Brush)res["TextSecondaryBrush"]
-                : (Brush)res["TextMutedBrush"];
-        tab.NavLabel.FontWeight = selected
-            ? FontWeights.SemiBold
-            : FontWeights.Normal;
     }
 }

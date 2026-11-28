@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <AssemblyName>YTNotifier</AssemblyName>
     <RootNamespace>YTNotifier</RootNamespace>
@@ -13,6 +13,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <!-- WPF の DirectWriteForwarder.dll はマネージド／ネイティブ混在の部品で、メモリ上では読み込めず
+         起動時に BadImageFormatException で落ちる。ディスクへ展開する旧互換モードが必須のため、
+         .NET 11 で追加された旧互換モードの使用警告（NETSDK1244）は意図したものとして抑止する。 -->
+    <NoWarn>$(NoWarn);NETSDK1244</NoWarn>
     <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
@@ -25,16 +29,29 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Google.Apis.YouTube.v3" Version="1.76.0.4249" />
-    <PackageReference Include="Google.GenAI" Version="1.21.0" />
+    <PackageReference Include="Google.Apis.YouTube.v3" Version="1.77.0.4291" />
+    <PackageReference Include="Google.GenAI" Version="1.25.0" />
     <PackageReference Include="MdXaml" Version="1.27.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.11" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 
+  <!-- 共有定義の部品（Plugin）は本体フォルダ内の Plugin\ にある。そのソースを本体が直接取り込まないよう除外する（参照は ProjectReference で行う）。
+       テスト一式（Tests）も本体フォルダ内の Tests\ にあるため、同様に本体のビルドから除外する -->
   <ItemGroup>
-    <ProjectReference Include="..\YTNotifier.Plugin\Plugin.csproj" />
+    <Compile Remove="Plugin\**" />
+    <Compile Remove="Tests\**" />
+  </ItemGroup>
+
+  <!-- テスト一式（Tests\YTNotifier.Tests）から、外部に公開していない部品
+       （設定サービスのコンストラクタや共有の呼び口への登録など）を使えるようにする -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="YTNotifier.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="Plugin\Plugin.csproj" />
   </ItemGroup>
 
   <ItemGroup>

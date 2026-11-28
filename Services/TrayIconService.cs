@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Forms;
 using YTNotifier.Constants;
@@ -28,6 +27,7 @@ public class TrayIconService : IDisposable
     private ToolStripItem?   _checkMenuItem;
     private readonly Action  _showMainWindow;
     private readonly Action  _exitApp;
+    private readonly MonitorService _monitorService;
 
     private static void LoadThemeColors()
     {
@@ -44,10 +44,11 @@ public class TrayIconService : IDisposable
         return fallback;
     }
 
-    public TrayIconService(Action showMainWindow, Action exitApp)
+    public TrayIconService(Action showMainWindow, Action exitApp, MonitorService monitorService)
     {
         _showMainWindow = showMainWindow;
         _exitApp        = exitApp;
+        _monitorService = monitorService;
     }
 
     public void Initialize()
@@ -70,12 +71,9 @@ public class TrayIconService : IDisposable
             _checkMenuItem = menu.Items.Add("🔄  今すぐチェック",    null, async (_, _) =>
             {
                 AppLogger.Log(LogMsg.TrayManualCheckTriggered);
-                try { await MonitorService.Instance.ManualCheckAsync(); }
+                try { await _monitorService.ManualCheckAsync(); }
                 catch (Exception ex) { AppLogger.Log(LogMsg.CheckFailed, null, ex.Message); }
             });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("▶  監視開始",           null, (_, _) => { AppLogger.Log(LogMsg.TrayMonitorStarted); MonitorService.Instance.Start(); });
-            menu.Items.Add("⏸  監視停止",           null, (_, _) => { AppLogger.Log(LogMsg.TrayMonitorStopped); MonitorService.Instance.Stop(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("✖  終了",               null, (_, _) => _exitApp());
 
@@ -86,8 +84,8 @@ public class TrayIconService : IDisposable
             _menu = menu;
             _notifyIcon.DoubleClick     += (_, _) => _showMainWindow();
 
-            MonitorService.Instance.StatusChanged  += OnMonitorStatusChanged;
-            MonitorService.Instance.QuotaUpdated   += OnQuotaUpdated;
+            _monitorService.StatusChanged  += OnMonitorStatusChanged;
+            _monitorService.QuotaUpdated   += OnQuotaUpdated;
         }
         catch (Exception ex)
         {
@@ -113,11 +111,13 @@ public class TrayIconService : IDisposable
     private void OnQuotaUpdated()
     {
         if (_checkMenuItem == null) return;
-        var appState    = SettingsService.Instance.MonitorState.AppState;
-        var quotaKey    = AppConstants.GetQuotaDayKey();
-        var actualUnits = appState.TodayApiDate == quotaKey ? appState.TodayApiUnits : 0;
-        var actualPct   = actualUnits * 100.0 / ApiQuotaHelper.DailyLimit;
-        _checkMenuItem.Enabled = actualPct <= ApiQuotaHelper.QuotaDisableThresholdPct;
+        var isManualCheckAllowed = _monitorService.IsManualCheckAllowed();
+        // 呼び出し元は巡回処理のスレッドのため、メニュー項目の切り替えは画面スレッドへ回す（待ち合わせはしない）
+        System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            if (_checkMenuItem == null) return;
+            _checkMenuItem.Enabled = isManualCheckAllowed;
+        });
     }
 
     private void OnMonitorStatusChanged(bool isRunning)
@@ -171,9 +171,13 @@ public class TrayIconService : IDisposable
     {
         var uri = new Uri($"pack://application:,,,/Resources/{fileName}");
         var resourceStreamInfo = System.Windows.Application.GetResourceStream(uri);
-        if (resourceStreamInfo != null) return new Icon(resourceStreamInfo.Stream);
+        if (resourceStreamInfo != null)
+        {
+            using var resourceStream = resourceStreamInfo.Stream;
+            return new Icon(resourceStream);
+        }
 
-        var exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? "";
+        var exeDir = AppContext.BaseDirectory;
         var path   = Path.Combine(exeDir, "Resources", fileName);
         if (File.Exists(path)) return new Icon(path);
 
@@ -182,8 +186,8 @@ public class TrayIconService : IDisposable
 
     public void Dispose()
     {
-        MonitorService.Instance.StatusChanged  -= OnMonitorStatusChanged;
-        MonitorService.Instance.QuotaUpdated   -= OnQuotaUpdated;
+        _monitorService.StatusChanged  -= OnMonitorStatusChanged;
+        _monitorService.QuotaUpdated   -= OnQuotaUpdated;
         _notifyIcon?.Dispose();
     }
 
@@ -193,26 +197,26 @@ public class TrayIconService : IDisposable
     {
         public TrayMenuRenderer() : base(new TrayMenuColorTable()) { }
 
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs eventArgs)
         {
-            var graphics = e.Graphics;
-            var centerY = e.Item.Height / 2;
+            var graphics = eventArgs.Graphics;
+            var centerY = eventArgs.Item.Height / 2;
             using var pen = new System.Drawing.Pen(ColorBorder);
-            graphics.DrawLine(pen, 8, centerY, e.Item.Width - 8, centerY);
+            graphics.DrawLine(pen, 8, centerY, eventArgs.Item.Width - 8, centerY);
         }
 
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs eventArgs)
         {
-            if (e.Item.Selected)
+            if (eventArgs.Item.Selected)
             {
                 using var brush = new System.Drawing.SolidBrush(ColorHover);
-                var rc = new System.Drawing.Rectangle(2, 1, e.Item.Width - 4, e.Item.Height - 2);
-                e.Graphics.FillRectangle(brush, rc);
+                var rc = new System.Drawing.Rectangle(2, 1, eventArgs.Item.Width - 4, eventArgs.Item.Height - 2);
+                eventArgs.Graphics.FillRectangle(brush, rc);
             }
             else
             {
                 using var brush = new System.Drawing.SolidBrush(ColorBackground);
-                e.Graphics.FillRectangle(brush, e.Item.Bounds);
+                eventArgs.Graphics.FillRectangle(brush, eventArgs.Item.Bounds);
             }
         }
     }

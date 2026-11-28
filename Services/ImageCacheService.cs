@@ -14,7 +14,7 @@ public static class ImageCacheService
     private const string DirThumbCache = "thumbcache";
     private const string DirIcons      = "icons";
 
-    /// <summary>アイコン・サムネイル各キャッシュの件数上限（MainWindow の旧 IconCacheMaxEntries を踏襲）</summary>
+    /// <summary>アイコン・サムネイル各キャッシュの件数上限</summary>
     private const int CacheMaxEntries = 300;
 
     /// <summary>キャッシュエントリの有効期間（日）</summary>

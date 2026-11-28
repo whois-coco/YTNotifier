@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
-using System.Reflection;
 using System.Text;
 
 namespace YTNotifier.Services;
@@ -16,7 +15,7 @@ public partial class PluginBridge
     private const string NewLineForPipe = "\n";
 
     private static readonly string ExeDir =
-        Path.GetDirectoryName(Environment.ProcessPath ?? Assembly.GetExecutingAssembly().Location) ?? string.Empty;
+        Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
 
     private static bool HasAnyPluginFolder(string pluginsDir)
     {
@@ -50,8 +49,9 @@ public partial class PluginBridge
             var pipeName = PipeNamePrefix + Environment.ProcessId;
             var startCts = new CancellationTokenSource();
             _cts    = startCts;
+            // 同じ利用者以外のプログラムがホストのふりをしてつなぐのを防ぐため、接続を同じ利用者に限る
             _pipe   = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
             var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             _reader = new StreamReader(_pipe, encoding);
@@ -151,10 +151,14 @@ public partial class PluginBridge
         try { _pipe?.Dispose(); } catch { }
         // 枠を閉じると、残っているホストのプロセスも道連れに終了する
         try { _jobHandle?.Dispose(); } catch { }
-        _writer    = null;
-        _reader    = null;
-        _pipe      = null;
-        _jobHandle = null;
+        try { _hostProcess?.Dispose(); } catch { }
+        try { _cts?.Dispose(); } catch { }
+        _writer      = null;
+        _reader      = null;
+        _pipe        = null;
+        _jobHandle   = null;
+        _hostProcess = null;
+        _cts         = null;
     }
 
     private void FailActiveInvokes()

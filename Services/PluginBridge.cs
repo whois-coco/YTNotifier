@@ -14,8 +14,24 @@ namespace YTNotifier.Services;
 /// </summary>
 public sealed partial class PluginBridge
 {
-    private static readonly Lazy<PluginBridge> _lazy = new(() => new PluginBridge());
-    public static PluginBridge Instance => _lazy.Value;
+    /// <summary>登録前に使われたときの例外の文言</summary>
+    private const string NotRegisteredMessage = "プラグイン連携は起動処理で登録される前に使われました";
+
+    /// <summary>2回目の登録をしようとしたときの例外の文言</summary>
+    private const string AlreadyRegisteredMessage = "プラグイン連携はすでに登録されています";
+
+    private static PluginBridge? _instance;
+
+    /// <summary>アプリ全体で使うプラグイン連携。起動処理で登録される</summary>
+    public static PluginBridge Instance
+        => _instance ?? throw new InvalidOperationException(NotRegisteredMessage);
+
+    /// <summary>起動処理から1回だけ呼び、アプリ全体で使うプラグイン連携を登録する</summary>
+    internal static void RegisterInstance(PluginBridge instance)
+    {
+        if (_instance != null) throw new InvalidOperationException(AlreadyRegisteredMessage);
+        _instance = instance;
+    }
 
     private const int    HostStartupWaitSeconds = 10;
     private const int    ShutdownWaitSeconds   = 5;
@@ -30,6 +46,8 @@ public sealed partial class PluginBridge
 
     /// <summary>ホストは使えたが、プラグイン側の処理が失敗した（または停止処理中の）ときの依頼結果。</summary>
     private static readonly PluginInvokeResult InvokeFailedResult = new(Output: null, HostUnavailable: false);
+
+    private readonly SettingsService _settingsService;
 
     private readonly object _sync = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
@@ -56,7 +74,10 @@ public sealed partial class PluginBridge
 
     private IReadOnlyList<PluginDescriptor> _plugins = Array.Empty<PluginDescriptor>();
 
-    private PluginBridge() { }
+    internal PluginBridge(SettingsService settingsService)
+    {
+        _settingsService = settingsService;
+    }
 
     /// <summary>見つかったプラグインの一覧（第2弾の設定画面が参照する）。</summary>
     public IReadOnlyList<PluginDescriptor> Plugins
@@ -125,30 +146,8 @@ public sealed partial class PluginBridge
     {
         try
         {
-            // ロック内では「起動が必要か」の判定と待ち合わせの取得までを行い、待機はロックを抜けてから行う。
-            Task<bool>? startupWait = null;
-            lock (_sync)
-            {
-                if (_disabled) return HostUnavailableResult;
-                if (_stopping) return InvokeFailedResult;
-
-                if (!IsHostReady())
-                {
-                    if (!_started && !TryStartHost()) return HostUnavailableResult;
-                    startupWait = _startupCompletion?.Task;
-                }
-            }
-
-            if (startupWait != null && !await WaitForStartupAsync(startupWait).ConfigureAwait(false))
-            {
-                // 版の不一致（無効化済み）は停止処理中も同時に立つため、無効化の確認を先に行う
-                lock (_sync)
-                {
-                    if (_disabled) return HostUnavailableResult;
-                    if (_stopping) return InvokeFailedResult;
-                }
-                return HostUnavailableResult;
-            }
+            var notReadyResult = await EnsureHostStartedAsync().ConfigureAwait(false);
+            if (notReadyResult != null) return notReadyResult;
 
             List<PluginDescriptor> candidates;
             lock (_sync)
@@ -161,51 +160,15 @@ public sealed partial class PluginBridge
             }
             if (candidates.Count == 0) return InvokeFailedResult;
 
-            var apiKey = GeminiApiKeyService.Load(SettingsService.Instance.ConfDir) ?? string.Empty;
+            var apiKey = GeminiApiKeyService.Load(_settingsService.ConfDir) ?? string.Empty;
             var overallTimeout = TimeSpan.FromMinutes(PluginOverallTimeoutMinutes);
             var idleTimeout    = TimeSpan.FromSeconds(PluginIdleTimeoutSeconds);
 
             foreach (var plugin in candidates)
             {
-                var invokeId = Interlocked.Increment(ref _nextInvokeId);
-                var context  = new InvokeContext(invokeId, plugin.Folder, apiKey);
-                _activeInvokes[invokeId] = context;
-                try
-                {
-                    AppLogger.Log(LogMsg.PluginJobRequested, null, job, plugin.Folder);
-
-                    await SendAsync(new InvokeMessage
-                    {
-                        Id            = invokeId,
-                        Folder        = plugin.Folder,
-                        Job           = job,
-                        Input         = inputJson,
-                        TimeoutMs     = (int)overallTimeout.TotalMilliseconds,
-                        IdleTimeoutMs = (int)idleTimeout.TotalMilliseconds,
-                    }).ConfigureAwait(false);
-
-                    var outcome = await AwaitResultAsync(context, overallTimeout, idleTimeout).ConfigureAwait(false);
-
-                    if (outcome.TimedOut)
-                    {
-                        AppLogger.Log(LogMsg.PluginJobTimeout, null, plugin.Folder, outcome.TimeoutKind);
-                        continue;
-                    }
-
-                    var result = outcome.Result!;
-                    if (!result.Ok || string.IsNullOrWhiteSpace(result.Output))
-                    {
-                        var reason = string.IsNullOrEmpty(result.Error) ? EmptyResultReason : result.Error;
-                        AppLogger.Log(LogMsg.PluginJobFailed, null, job, reason);
-                        continue;
-                    }
-
-                    return new PluginInvokeResult(Output: result.Output, HostUnavailable: false);
-                }
-                finally
-                {
-                    _activeInvokes.TryRemove(invokeId, out _);
-                }
+                var output = await InvokeSinglePluginAsync(plugin, job, inputJson, apiKey, overallTimeout, idleTimeout).ConfigureAwait(false);
+                if (output != null)
+                    return new PluginInvokeResult(Output: output, HostUnavailable: false);
             }
 
             return InvokeFailedResult;
@@ -214,6 +177,89 @@ public sealed partial class PluginBridge
         {
             AppLogger.Log(LogMsg.PluginInvokeError, null, job, ex.Message);
             return InvokeFailedResult;
+        }
+    }
+
+    /// <summary>
+    /// ホストが使える状態でなければ起動し、起動完了（プラグイン一覧の受信）を待つ。
+    /// 依頼を続けてよい場合は <c>null</c>、続けられない場合は依頼元へ返す結果を返す。
+    /// ロック内では「起動が必要か」の判定と待ち合わせの取得までを行い、待機はロックを抜けてから行う。
+    /// </summary>
+    private async Task<PluginInvokeResult?> EnsureHostStartedAsync()
+    {
+        Task<bool>? startupWait = null;
+        lock (_sync)
+        {
+            if (_disabled) return HostUnavailableResult;
+            if (_stopping) return InvokeFailedResult;
+
+            if (!IsHostReady())
+            {
+                if (!_started && !TryStartHost()) return HostUnavailableResult;
+                startupWait = _startupCompletion?.Task;
+            }
+        }
+
+        if (startupWait != null && !await WaitForStartupAsync(startupWait).ConfigureAwait(false))
+        {
+            // 版の不一致（無効化済み）は停止処理中も同時に立つため、無効化の確認を先に行う
+            lock (_sync)
+            {
+                if (_disabled) return HostUnavailableResult;
+                if (_stopping) return InvokeFailedResult;
+            }
+            return HostUnavailableResult;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 1つのプラグインへ仕事を依頼して結果を待つ。成功した場合は結果の文字列、
+    /// 時間切れ・失敗・空の結果の場合は記録したうえで <c>null</c> を返す（呼び出し元は次の候補へ進む）。
+    /// 例外はここでは受け止めず、呼び出し元（<see cref="InvokeAsync"/>）へ渡す
+    /// </summary>
+    private async Task<string?> InvokeSinglePluginAsync(
+        PluginDescriptor plugin, string job, string inputJson, string apiKey, TimeSpan overallTimeout, TimeSpan idleTimeout)
+    {
+        var invokeId = Interlocked.Increment(ref _nextInvokeId);
+        var context  = new InvokeContext(invokeId, plugin.Folder, apiKey, _settingsService.UsageStats);
+        _activeInvokes[invokeId] = context;
+        try
+        {
+            AppLogger.Log(LogMsg.PluginJobRequested, null, job, plugin.Folder);
+
+            await SendAsync(new InvokeMessage
+            {
+                Id            = invokeId,
+                Folder        = plugin.Folder,
+                Job           = job,
+                Input         = inputJson,
+                TimeoutMs     = (int)overallTimeout.TotalMilliseconds,
+                IdleTimeoutMs = (int)idleTimeout.TotalMilliseconds,
+            }).ConfigureAwait(false);
+
+            var outcome = await AwaitResultAsync(context, overallTimeout, idleTimeout).ConfigureAwait(false);
+
+            if (outcome.TimedOut)
+            {
+                AppLogger.Log(LogMsg.PluginJobTimeout, null, plugin.Folder, outcome.TimeoutKind);
+                return null;
+            }
+
+            var result = outcome.Result!;
+            if (!result.Ok || string.IsNullOrWhiteSpace(result.Output))
+            {
+                var reason = string.IsNullOrEmpty(result.Error) ? EmptyResultReason : result.Error;
+                AppLogger.Log(LogMsg.PluginJobFailed, null, job, reason);
+                return null;
+            }
+
+            return result.Output;
+        }
+        finally
+        {
+            _activeInvokes.TryRemove(invokeId, out _);
         }
     }
 
@@ -240,10 +286,10 @@ public sealed partial class PluginBridge
 
         private long _lastActivityTicks;
 
-        public InvokeContext(int id, string folderName, string apiKey)
+        public InvokeContext(int id, string folderName, string apiKey, UsageStatsStore usageStats)
         {
             Id          = id;
-            HttpGateway = new PluginHttpGateway(apiKey);
+            HttpGateway = new PluginHttpGateway(apiKey, usageStats);
             LogGateway  = new PluginLogGateway(folderName);
             MarkActivity();
         }

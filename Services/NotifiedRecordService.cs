@@ -35,21 +35,48 @@ public class NotifiedRecordService
     private const string PublishedMark = "P";
 
     /// <summary>記録の保持日数。これより古い行は起動時に捨てる</summary>
-    private const int RetentionDays = 14;
+    internal const int RetentionDays = 14;
 
-    private static readonly Lazy<NotifiedRecordService> _lazy = new(() => new NotifiedRecordService());
-    public static NotifiedRecordService Instance => _lazy.Value;
+    /// <summary>登録前に使われたときの例外の文言</summary>
+    private const string NotRegisteredMessage = "通知記録サービスは起動処理で登録される前に使われました";
 
+    /// <summary>2回目の登録をしようとしたときの例外の文言</summary>
+    private const string AlreadyRegisteredMessage = "通知記録サービスはすでに登録されています";
+
+    private static NotifiedRecordService? _instance;
+
+    /// <summary>アプリ全体で使う通知記録サービス。起動処理で登録される</summary>
+    public static NotifiedRecordService Instance
+        => _instance ?? throw new InvalidOperationException(NotRegisteredMessage);
+
+    /// <summary>起動処理から1回だけ呼び、アプリ全体で使う通知記録サービスを登録する</summary>
+    internal static void RegisterInstance(NotifiedRecordService instance)
+    {
+        if (_instance != null) throw new InvalidOperationException(AlreadyRegisteredMessage);
+        _instance = instance;
+    }
+
+    private readonly SettingsService _settingsService;
     private readonly string _historyPath;
+
+    /// <summary>現在時刻の取得元。アプリ本体は実際の時刻（TimeProvider.System）、テストでは固定した時計を渡す</summary>
+    private readonly TimeProvider _timeProvider;
 
     // メモリ上の判定キー集合と、ファイル追記の直列化用ロック（並列チャンネルチェックから同時に呼ばれる）
     private readonly HashSet<string> _notifiedKeys = new();
     private readonly object _recordLock = new();
 
-    private NotifiedRecordService()
+    internal NotifiedRecordService(SettingsService settingsService, TimeProvider timeProvider)
     {
-        _historyPath = Path.Combine(SettingsService.Instance.ConfDir, FileNotifiedHistory);
+        _settingsService = settingsService;
+        _timeProvider    = timeProvider;
+        _historyPath = Path.Combine(_settingsService.ConfDir, FileNotifiedHistory);
     }
+
+    /// <summary>
+    /// 現在のローカル時刻。実際の時刻を直接読んでいたときと同じく、ローカル時刻の印（DateTimeKind.Local）を付けて返す
+    /// </summary>
+    private DateTime LocalNow => DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Local);
 
     /// <summary>動画ID・動画種別・予告か開始かの3点を連結した判定キーを作る</summary>
     private static string BuildKey(string videoId, VideoKind kind, bool isUpcoming)
@@ -78,7 +105,7 @@ public class NotifiedRecordService
                 return;
             }
 
-            var expireBefore = DateTime.Now.AddDays(-RetentionDays);
+            var expireBefore = LocalNow.AddDays(-RetentionDays);
             var survivingLines = new List<string>(lines.Length);
             var discardedAny = false;
 
@@ -144,7 +171,7 @@ public class NotifiedRecordService
             _notifiedKeys.Add(key);
             try
             {
-                var timestampText = DateTime.Now.ToString(
+                var timestampText = LocalNow.ToString(
                     TimestampFormat, System.Globalization.CultureInfo.InvariantCulture);
                 var line = $"{timestampText}{FieldSeparator}{key}{Environment.NewLine}";
                 File.AppendAllText(_historyPath, line, System.Text.Encoding.UTF8);

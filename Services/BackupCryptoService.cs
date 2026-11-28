@@ -1,11 +1,10 @@
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace YTNotifier.Services;
 
 /// <summary>
-/// バックアップファイルを AES-256 で暗号化/復号するサービス。
+/// バックアップファイルを AES-256 で暗号化/復号するサービス。暗号化の手順は FixedKeyCipher を使う。
 /// ファイル形式:
 ///   [0..7]   マジックバイト "YTNOTIFY"
 ///   [8..23]  IV (16バイト)
@@ -14,44 +13,30 @@ namespace YTNotifier.Services;
 /// </summary>
 public static class BackupCryptoService
 {
-    private static readonly byte[] Magic    = Encoding.ASCII.GetBytes("YTNOTIFY");
+    internal static readonly byte[] Magic    = Encoding.ASCII.GetBytes("YTNOTIFY");
+
+    // 固定パスワード（難読化目的。変更すると既存の .ytbk が読めなくなるため変更禁止）
+    private const string Secret = "YTNotifier_v1_Backup_Secret";
+
+    // 固定ソルト（難読化目的。変更すると既存の .ytbk が読めなくなるため変更禁止）
     private static readonly byte[] Salt     = new byte[]
     {
         0x59, 0x54, 0x42, 0x61, 0x63, 0x6B, 0x75, 0x70,
         0x43, 0x72, 0x79, 0x70, 0x74, 0x6F, 0x4B, 0x65
     };
-    private const int Iterations  = 10000;
-    private const int KeySize     = 32; // AES-256
-    private const int IvSize      = 16;
     public  const string Extension = ".ytbk";
 
     private static byte[] DeriveKey()
-    {
-        return Rfc2898DeriveBytes.Pbkdf2(
-            "YTNotifier_v1_Backup_Secret",
-            Salt, Iterations,
-            HashAlgorithmName.SHA256,
-            KeySize);
-    }
+        => FixedKeyCipher.DeriveKey(Secret, Salt);
 
     /// <summary>ZIPバイナリを暗号化して .ytbk ファイルに書き出す</summary>
     public static void Encrypt(byte[] zipBytes, string destPath)
     {
-        var key = DeriveKey();
-        using var aes = Aes.Create();
-        aes.Key = key;
-        aes.GenerateIV();
+        // 先頭に IV が付いた暗号文の前に、8バイトのマジックを付ける
+        var ivAndCipher = FixedKeyCipher.Encrypt(zipBytes, DeriveKey());
+        var fileBytes   = Magic.Concat(ivAndCipher).ToArray();
 
-        using var ms = new MemoryStream();
-        ms.Write(Magic, 0, Magic.Length);   // 8バイト: マジック
-        ms.Write(aes.IV, 0, IvSize);        // 16バイト: IV
-
-        using var enc = aes.CreateEncryptor();
-        using var cs  = new CryptoStream(ms, enc, CryptoStreamMode.Write);
-        cs.Write(zipBytes, 0, zipBytes.Length);
-        cs.FlushFinalBlock();
-
-        File.WriteAllBytes(destPath, ms.ToArray());
+        File.WriteAllBytes(destPath, fileBytes);
     }
 
     /// <summary>.ytbk ファイルを復号してZIPバイナリを返す。失敗時は null</summary>
@@ -62,25 +47,14 @@ public static class BackupCryptoService
             var data = File.ReadAllBytes(srcPath);
 
             // マジックバイト確認
-            if (data.Length < Magic.Length + IvSize)
+            if (data.Length < Magic.Length)
                 return null;
             for (int magicIndex = 0; magicIndex < Magic.Length; magicIndex++)
                 if (data[magicIndex] != Magic[magicIndex]) return null;
 
-            var iv     = data[Magic.Length..(Magic.Length + IvSize)];
-            var cipher = data[(Magic.Length + IvSize)..];
-            var key    = DeriveKey();
-
-            using var aes = Aes.Create();
-            aes.Key = key;
-            aes.IV  = iv;
-
-            using var dec = aes.CreateDecryptor();
-            using var ms  = new MemoryStream(cipher);
-            using var cs  = new CryptoStream(ms, dec, CryptoStreamMode.Read);
-            using var out_ = new MemoryStream();
-            cs.CopyTo(out_);
-            return out_.ToArray();
+            // マジックの後ろ（IV＋暗号化データ）を復号する。短すぎる・壊れている場合は例外になり null を返す
+            var ivAndCipher = data[Magic.Length..];
+            return FixedKeyCipher.Decrypt(ivAndCipher, DeriveKey());
         }
         catch { return null; }
     }

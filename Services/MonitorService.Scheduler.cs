@@ -11,27 +11,46 @@ public partial class MonitorService
     /// <summary>スケジューラーで想定外エラーが発生した際の再試行待機時間（秒）</summary>
     private const int SchedulerErrorRetryDelaySeconds = 30;
 
+    /// <summary>スケジューラーが1回に待つ最大時間（時間）。Task.Delay の上限（約49.7日）より十分短くし、超える場合は待った後に再計算する</summary>
+    private const int SchedulerMaxWaitHours = 24;
+
     // ===== 待機所・開始通知スケジューラー =====
     private readonly object              _schedulerLock = new();
     private CancellationTokenSource      _schedulerCts  = new();
     private Task?                        _schedulerTask;
 
+    /// <summary>今の監視開始の回数。停止と再開が重なったとき、前回の待機処理を終わらせる目印にする</summary>
+    private int                          _schedulerGeneration;
+
     /// <summary>スケジューラーを起こして次アクションを再計算させる（新規キュー追加時に呼ぶ）</summary>
     public void WakeUpScheduler(string? channelName = null)
     {
-        CancellationTokenSource old;
-        lock (_schedulerLock)
-        {
-            old          = _schedulerCts;
-            _schedulerCts = new CancellationTokenSource();
-        }
-        old.Cancel();
+        ReplaceSchedulerCancellation();
         AppLogger.Log(LogMsg.SchedulerWakeUp, channelName);
     }
 
-    private async Task RunUpcomingSchedulerAsync()
+    /// <summary>待機の取り消し用部品を新しいものへ差し替え、古いものを取り消して破棄する</summary>
+    private void ReplaceSchedulerCancellation()
     {
-        while (_isRunning)
+        CancellationTokenSource previousCts;
+        lock (_schedulerLock)
+        {
+            previousCts   = _schedulerCts;
+            _schedulerCts = new CancellationTokenSource();
+        }
+        previousCts.Cancel();
+        previousCts.Dispose();
+    }
+
+    /// <summary>監視中で、かつ指定の回の監視開始が最新であるとき true（待機処理を続けてよい）</summary>
+    private bool IsSchedulerGenerationActive(int generation)
+    {
+        return _isRunning && Volatile.Read(ref _schedulerGeneration) == generation;
+    }
+
+    private async Task RunUpcomingSchedulerAsync(int generation)
+    {
+        while (IsSchedulerGenerationActive(generation))
         {
             CancellationToken token;
             lock (_schedulerLock) token = _schedulerCts.Token;
@@ -47,14 +66,22 @@ public partial class MonitorService
                     continue;
                 }
 
-                var delay = action.ActionAt - DateTime.Now;
+                var delay = action.ActionAt - LocalNow;
+                var maxWait = TimeSpan.FromHours(SchedulerMaxWaitHours);
+                if (delay > maxWait)
+                {
+                    // 上限だけ待ってから、動作を実行せずに次の動作を計算し直す
+                    try { await Task.Delay(maxWait, token); }
+                    catch (OperationCanceledException) { }
+                    continue;
+                }
                 if (delay > TimeSpan.Zero)
                 {
                     try { await Task.Delay(delay, token); }
                     catch (OperationCanceledException) { continue; }
                 }
 
-                if (!_isRunning) break;
+                if (!IsSchedulerGenerationActive(generation)) break;
                 await ExecuteSchedulerActionAsync(action);
             }
             catch (Exception ex)
@@ -67,12 +94,12 @@ public partial class MonitorService
     }
 
     /// <summary>全チャンネルのキューを走査して最も早い次アクションを返す</summary>
-    private static SchedulerAction? FindNextSchedulerAction()
+    private SchedulerAction? FindNextSchedulerAction()
     {
         SchedulerAction? earliest = null;
-        var now = DateTime.Now;
+        var now = LocalNow;
 
-        foreach (var ch in SettingsService.Instance.Channels.GetEnabledChannelsSnapshot())
+        foreach (var ch in _settingsService.Channels.GetEnabledChannelsSnapshot())
         {
             if (ch.State.IsBanned) continue;
 
@@ -129,15 +156,15 @@ public partial class MonitorService
             if (!isPendingLive && !isPendingPremiere) return;
             if (entry.UpcomingNotified) return;
 
-            if (entry.ScheduledAt.HasValue && entry.ScheduledAt.Value < DateTime.Now)
+            if (entry.ScheduledAt.HasValue && entry.ScheduledAt.Value < LocalNow)
             {
                 entry.UpcomingNotified = true;
-                SettingsService.Instance.Channels.UpdateChannelSilent(ch);
+                _settingsService.Channels.UpdateChannelSilent(ch);
                 return;
             }
 
             entry.UpcomingNotified = true;
-            SettingsService.Instance.Channels.UpdateChannelSilent(ch);
+            _settingsService.Channels.UpdateChannelSilent(ch);
 
             var kind     = isPendingLive ? VideoKind.Live : VideoKind.Premiere;
             var notifyOn = kind == VideoKind.Live ? ch.NotifyLive : ch.NotifyVideo;
@@ -172,8 +199,8 @@ public partial class MonitorService
             }
             if (!proceed) return;
 
-            ch.State.NextCheckAt = DateTime.Now;
-            SettingsService.Instance.Channels.UpdateChannelSilent(ch);
+            ch.State.NextCheckAt = LocalNow;
+            _settingsService.Channels.UpdateChannelSilent(ch);
             AppLogger.Log(LogMsg.SchedulerGracePeriodStarted, ch.ChannelName, entry.VideoId);
         }
     }

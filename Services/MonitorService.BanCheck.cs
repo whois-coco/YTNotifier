@@ -10,6 +10,20 @@ public partial class MonitorService
 
     private DateTime      _lastBannedRecheckAt = DateTime.MinValue;
 
+    /// <summary>存在確認を実行する。クォータ超過なら超過処理を行って null を返す</summary>
+    private async Task<Dictionary<string, bool>?> CheckBannedOrHandleQuotaAsync(IReadOnlyList<string> channelIds)
+    {
+        try
+        {
+            return await _youtubeClient.CheckChannelsBannedAsync(channelIds);
+        }
+        catch (QuotaExceededException)
+        {
+            HandleQuotaExceeded();
+            return null;
+        }
+    }
+
     private async Task CheckChannelsAliveAsync(
         List<ChannelInfo> channels,
         LogMsg startedMsg, LogMsg completedMsg, LogMsg allAliveMsg)
@@ -20,17 +34,9 @@ public partial class MonitorService
 
         AppLogger.Log(startedMsg);
 
-        Dictionary<string, bool> banResults;
-        try
-        {
-            banResults = await _youtubeClient.CheckChannelsBannedAsync(
-                targets.Select(c => c.ChannelId).ToList());
-        }
-        catch (QuotaExceededException)
-        {
-            HandleQuotaExceeded();
-            return;
-        }
+        var banResults = await CheckBannedOrHandleQuotaAsync(
+            targets.Select(c => c.ChannelId).ToList());
+        if (banResults == null) return;
 
         var changed = false;
         foreach (var channel in targets)
@@ -55,17 +61,9 @@ public partial class MonitorService
             .ToList();
         if (targets.Count == 0) return;
 
-        Dictionary<string, bool> banResults;
-        try
-        {
-            banResults = await _youtubeClient.CheckChannelsBannedAsync(
-                targets.Select(c => c.ChannelId).ToList());
-        }
-        catch (QuotaExceededException)
-        {
-            HandleQuotaExceeded();
-            return;
-        }
+        var banResults = await CheckBannedOrHandleQuotaAsync(
+            targets.Select(c => c.ChannelId).ToList());
+        if (banResults == null) return;
 
         foreach (var channel in targets)
         {
@@ -80,13 +78,13 @@ public partial class MonitorService
         if (isBanned == channel.State.IsBanned) return false;
 
         channel.State.IsBanned = isBanned;
-        SettingsService.Instance.Channels.UpdateChannelSilent(channel);
+        _settingsService.Channels.UpdateChannelSilent(channel);
         ChannelUpdated?.Invoke();
         AppLogger.Log(isBanned ? LogMsg.ChannelBanned : LogMsg.ChannelBanRecovered, channel.ChannelName);
 
-        if (!isBanned && SettingsService.Instance.Settings.ShowDesktopNotification)
+        if (!isBanned && _settingsService.Settings.ShowDesktopNotification)
         {
-            NotificationService.ShowChannelRecoveredNotification(channel.ChannelName, channel.ChannelId);
+            _notificationSender.ShowChannelRecoveredNotification(channel.ChannelName, channel.ChannelId);
         }
 
         return true;

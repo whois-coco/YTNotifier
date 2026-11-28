@@ -41,8 +41,7 @@ public static class NotificationService
     private static string ToFileUri(string path) => "file:///" + path.Replace("\\", "/");
 
     private static readonly string ExeDir =
-        Path.GetDirectoryName(Environment.ProcessPath
-            ?? System.Reflection.Assembly.GetExecutingAssembly().Location) ?? "";
+        Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
 
     // ===== トースト通知画像の一時ダウンロード =====
     // 画像はディスクに永続保存しない方針だが、パッケージ化されていないアプリでは
@@ -102,10 +101,11 @@ public static class NotificationService
             var resourceStreamInfo = System.Windows.Application.GetResourceStream(uri);
             if (resourceStreamInfo == null) return null;
 
+            using var resourceStream = resourceStreamInfo.Stream;
             Directory.CreateDirectory(ToastTempImageDir);
             var path = Path.Combine(ToastTempImageDir, $"{Guid.NewGuid():N}{ToastIconTempExtension}");
             using (var fs = File.Create(path))
-                resourceStreamInfo.Stream.CopyTo(fs);
+                resourceStream.CopyTo(fs);
 
             ScheduleTempFileCleanup(path);
             return path;
@@ -157,14 +157,14 @@ public static class NotificationService
     public static Func<ChannelInfo, string?, Task>? OpenVideoFromToast { get; set; }
 
     /// <summary>トースト通知クリックハンドラを登録する（起動時に1回呼ぶ）</summary>
-    public static void RegisterToastActivation()
+    public static void RegisterToastActivation(SettingsService settingsService, Action onChannelRead)
     {
-        ToastNotificationManagerCompat.OnActivated += OnToastActivated;
+        ToastNotificationManagerCompat.OnActivated += activatedArgs => OnToastActivated(activatedArgs, settingsService, onChannelRead);
     }
 
-    private static void OnToastActivated(ToastNotificationActivatedEventArgsCompat e)
+    private static void OnToastActivated(ToastNotificationActivatedEventArgsCompat eventArgs, SettingsService settingsService, Action onChannelRead)
     {
-        var args = ToastArguments.Parse(e.Argument);
+        var args = ToastArguments.Parse(eventArgs.Argument);
         if (!args.TryGetValue(ToastArgChannelId, out var channelId) || string.IsNullOrEmpty(channelId))
             return;
 
@@ -172,15 +172,15 @@ public static class NotificationService
         {
             try
             {
-                var ch = SettingsService.Instance.Channels.GetChannelsSnapshot()
+                var ch = settingsService.Channels.GetChannelsSnapshot()
                     .FirstOrDefault(c => c.ChannelId == channelId);
                 if (ch == null) return;
 
                 if (ch.HasUnread)
                 {
                     ch.HasUnread = false;
-                    SettingsService.Instance.Channels.UpdateChannelSilent(ch);
-                    MonitorService.Instance.InvokeChannelUpdated();
+                    settingsService.Channels.UpdateChannelSilent(ch);
+                    onChannelRead();
                 }
 
                 args.TryGetValue("videoId", out var toastVideoId);
@@ -200,6 +200,7 @@ public static class NotificationService
 
     /// <summary>動画新着通知を表示する</summary>
     public static async Task ShowVideoNotificationAsync(
+        SettingsService settingsService,
         string channelName, string videoTitle, string kindLabel, string videoUrl,
         string channelId = "", VideoKind kind = VideoKind.Video,
         string? channelThumbnailUrl = null, string? videoThumbnailUrl = null)
@@ -207,7 +208,7 @@ public static class NotificationService
         var tempFiles = new List<string>();
         try
         {
-            var settings = SettingsService.Instance.Settings;
+            var settings = settingsService.Settings;
 
             // ToastArguments は = を区切り文字に使うため URL をそのまま渡すと ?v= で解析が壊れる。
             // videoId のみ渡し、クリック時に URL を再構築する。
@@ -234,21 +235,7 @@ public static class NotificationService
                         catch { }
                     }
                 }
-                if (!string.IsNullOrEmpty(channelThumbnailUrl))
-                {
-                    var iconPath = await DownloadToTempFileAsync(channelThumbnailUrl, ToastIconTempExtension).ConfigureAwait(false);
-                    if (iconPath != null)
-                    {
-                        tempFiles.Add(iconPath);
-                        try
-                        {
-                            builder.AddAppLogoOverride(
-                                new Uri(ToFileUri(iconPath)),
-                                ToastGenericAppLogoCrop.Circle);
-                        }
-                        catch { }
-                    }
-                }
+                await AddChannelIconAsync(builder, channelThumbnailUrl, tempFiles).ConfigureAwait(false);
                 builder.AddAttributionText(channelName);
                 builder.AddText(kindLabel);
                 builder.AddText(videoTitle);
@@ -256,21 +243,7 @@ public static class NotificationService
             else
             {
                 // ─── デフォルト通知 ──────────────────────────────────────
-                if (!string.IsNullOrEmpty(channelThumbnailUrl))
-                {
-                    var iconPath = await DownloadToTempFileAsync(channelThumbnailUrl, ToastIconTempExtension).ConfigureAwait(false);
-                    if (iconPath != null)
-                    {
-                        tempFiles.Add(iconPath);
-                        try
-                        {
-                            builder.AddAppLogoOverride(
-                                new Uri(ToFileUri(iconPath)),
-                                ToastGenericAppLogoCrop.Circle);
-                        }
-                        catch { }
-                    }
-                }
+                await AddChannelIconAsync(builder, channelThumbnailUrl, tempFiles).ConfigureAwait(false);
                 builder.AddText($"{channelName}  [{kindLabel}]");
                 builder.AddText(videoTitle);
             }
@@ -278,10 +251,10 @@ public static class NotificationService
             builder.AddAudio(null, silent: true);
             builder.Show();
 
-            SettingsService.Instance.UsageStats.AddNotificationCount();
+            settingsService.UsageStats.AddNotificationCount();
 
             if (settings.NotificationSound)
-                PlaySound(kind);
+                PlaySound(settingsService, kind);
 
             if (settings.FlashTaskbar)
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(FlashTaskbar);
@@ -297,6 +270,24 @@ public static class NotificationService
             foreach (var path in tempFiles)
                 ScheduleTempFileCleanup(path);
         }
+    }
+
+    /// <summary>チャンネルアイコンを一時フォルダへ取得し、通知の丸いアイコンとして設定する。取得・設定の失敗は無視する</summary>
+    private static async Task AddChannelIconAsync(ToastContentBuilder builder, string? channelThumbnailUrl, List<string> tempFiles)
+    {
+        if (string.IsNullOrEmpty(channelThumbnailUrl)) return;
+
+        var iconPath = await DownloadToTempFileAsync(channelThumbnailUrl, ToastIconTempExtension).ConfigureAwait(false);
+        if (iconPath == null) return;
+
+        tempFiles.Add(iconPath);
+        try
+        {
+            builder.AddAppLogoOverride(
+                new Uri(ToFileUri(iconPath)),
+                ToastGenericAppLogoCrop.Circle);
+        }
+        catch { }
     }
 
     /// <summary>APIクォータ超過通知を表示する（ミュート状態に関わらず表示）</summary>
@@ -339,9 +330,9 @@ public static class NotificationService
     private const string TestNotificationBodyText = "通知テスト：正常に動作しています";
 
     /// <summary>テスト通知を表示する（通知スタイルに従う）</summary>
-    public static void ShowTestNotification()
+    public static void ShowTestNotification(SettingsService settingsService)
     {
-        var settings  = SettingsService.Instance.Settings;
+        var settings  = settingsService.Settings;
         var iconPath  = ExtractEmbeddedAppIconToTempFile();
         try
         {
@@ -379,7 +370,7 @@ public static class NotificationService
             }
 
             if (settings.NotificationSound)
-                PlayTestSound();
+                PlayTestSound(settingsService);
 
             AppLogger.Log(LogMsg.TestNotifySent);
         }
@@ -425,7 +416,7 @@ public static class NotificationService
     /// 動画種別に応じた通知音を再生する
     /// Sounds\video.wav / short.wav / live.wav → なければ notify.wav → Asterisk
     /// </summary>
-    public static void PlaySound(VideoKind kind = VideoKind.Video)
+    public static void PlaySound(SettingsService settingsService, VideoKind kind = VideoKind.Video)
     {
         try
         {
@@ -438,7 +429,7 @@ public static class NotificationService
                 _                  => "video.wav"
             };
 
-            var soundSet = SettingsService.Instance.Settings.NotificationSoundSet;
+            var soundSet = settingsService.Settings.NotificationSoundSet;
             if (!string.IsNullOrEmpty(soundSet))
             {
                 var setPath = Path.Combine(soundsDir, soundSet, kindFile);
@@ -471,19 +462,22 @@ public static class NotificationService
                 System.Media.SystemSounds.Asterisk.Play();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Log(LogMsg.NotifySoundFailed, null, ex.Message);
+        }
     }
 
     /// <summary>
     /// テスト用サウンドを再生する
-    /// Sounds\test.wav があれば優先、なければ PlaySound() にフォールバック
+    /// Sounds\test.wav があれば優先、なければ PlaySound(settingsService) にフォールバック
     /// </summary>
-    public static void PlayTestSound()
+    public static void PlayTestSound(SettingsService settingsService)
     {
         try
         {
             var soundsDir = Path.Combine(ExeDir, AppConstants.DirSounds);
-            var soundSet  = SettingsService.Instance.Settings.NotificationSoundSet;
+            var soundSet  = settingsService.Settings.NotificationSoundSet;
             if (!string.IsNullOrEmpty(soundSet))
             {
                 var setTestPath = Path.Combine(soundsDir, soundSet, TestSoundFileName);
@@ -503,7 +497,10 @@ public static class NotificationService
                 return;
             }
         }
-        catch { }
-        PlaySound();
+        catch (Exception ex)
+        {
+            AppLogger.Log(LogMsg.NotifySoundFailed, null, ex.Message);
+        }
+        PlaySound(settingsService);
     }
 }

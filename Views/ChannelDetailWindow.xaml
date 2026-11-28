@@ -8,7 +8,8 @@
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
         FontFamily="Noto Sans JP"
-        KeyDown="ChannelDetailWindow_KeyDown">
+        KeyDown="ChannelDetailWindow_KeyDown"
+        Closing="ChannelDetailWindow_Closing">
     <Border CornerRadius="{StaticResource DialogCornerRadius}" BorderThickness="1"
             Effect="{StaticResource DialogShadow}">
         <Border.Background><DynamicResource ResourceKey="SurfaceBrush"/></Border.Background>

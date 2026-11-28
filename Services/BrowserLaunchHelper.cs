@@ -13,12 +13,18 @@ internal static class BrowserLaunchHelper
     /// </summary>
     internal static void OpenUrl(string url)
     {
-        if (!url.StartsWith(HttpsScheme, StringComparison.OrdinalIgnoreCase) &&
-            !url.StartsWith(HttpScheme,  StringComparison.OrdinalIgnoreCase))
+        if (!IsHttpUrl(url))
         {
             return;
         }
 
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        using var browserProcess = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    }
+
+    /// <summary>http:// または https:// で始まるURLか（大文字小文字は区別しない）</summary>
+    internal static bool IsHttpUrl(string url)
+    {
+        return url.StartsWith(HttpsScheme, StringComparison.OrdinalIgnoreCase)
+            || url.StartsWith(HttpScheme,  StringComparison.OrdinalIgnoreCase);
     }
 }

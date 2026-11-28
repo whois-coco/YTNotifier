@@ -15,11 +15,8 @@ public static class ReportStatsHelper
     /// <summary>グラフ用の日付ラベルの書式</summary>
     private const string DateLabelFormat = "M/d";
 
-    /// <summary>曜日1文字の並び。DayOfWeek の数値（日=0〜土=6）でそのまま引く</summary>
-    private const string WeekdayLabelChars = "日月火水木金土";
-
     /// <summary>ヒートマップの曜日の列数（月〜日）</summary>
-    private const int HeatmapWeekdayCount = 7;
+    private const int HeatmapWeekdayCount = AppConstants.DaysPerWeek;
 
     /// <summary>ヒートマップの時間の行数（0〜23時）</summary>
     private const int HeatmapHourCount = 24;
@@ -31,12 +28,16 @@ public static class ReportStatsHelper
     public static string ToDateKey(DateTime date)
         => date.ToString(DateKeyFormat, CultureInfo.InvariantCulture);
 
-    /// <summary>クォータ日（太平洋時間）の今日の日付を返す</summary>
+    /// <summary>クォータ日（太平洋時間）の今日の日付を返す（実際の時刻を「今」とする）</summary>
     public static DateTime GetQuotaToday()
-        => DateTime.ParseExact(AppConstants.GetQuotaDayKey(), DateKeyFormat, CultureInfo.InvariantCulture);
+        => GetQuotaToday(DateTime.UtcNow);
+
+    /// <summary>指定した UTC 時刻を「今」として、クォータ日（太平洋時間）の今日の日付を返す</summary>
+    public static DateTime GetQuotaToday(DateTime utcNow)
+        => DateTime.ParseExact(AppConstants.GetQuotaDayKey(utcNow), DateKeyFormat, CultureInfo.InvariantCulture);
 
     private static string WeekdayLabel(DayOfWeek dayOfWeek)
-        => WeekdayLabelChars[(int)dayOfWeek].ToString();
+        => AppConstants.WeekdayChars[(int)dayOfWeek].ToString();
 
     /// <summary>
     /// 太平洋時間の今日から遡った直近 ReportDays 日分のAPI使用量を、古い順に返す。
@@ -94,10 +95,13 @@ public static class ReportStatsHelper
         return series;
     }
 
-    /// <summary>ローカル日付で今日を含む直近 ReportDays 日分の、通知件数と起動時間（秒）の合計を返す。記録のない日は0扱い</summary>
+    /// <summary>ローカル日付で今日を含む直近 ReportDays 日分の、通知件数と起動時間（秒）の合計を返す（実際の時刻の日付を今日とする）。記録のない日は0扱い</summary>
     public static (int notificationCount, int uptimeSeconds) SumRecentActivity(IReadOnlyList<DailyActivityRecord> history)
+        => SumRecentActivity(history, DateTime.Now.Date);
+
+    /// <summary>指定したローカル日付を今日として、今日を含む直近 ReportDays 日分の通知件数と起動時間（秒）の合計を返す。記録のない日は0扱い</summary>
+    public static (int notificationCount, int uptimeSeconds) SumRecentActivity(IReadOnlyList<DailyActivityRecord> history, DateTime localToday)
     {
-        var localToday = DateTime.Now.Date;
         var targetKeys = new HashSet<string>();
         for (var daysAgo = 0; daysAgo < AppConstants.ReportDays; daysAgo++)
             targetKeys.Add(ToDateKey(localToday.AddDays(-daysAgo)));

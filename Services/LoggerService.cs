@@ -10,11 +10,28 @@ namespace YTNotifier.Services;
 
 public class LoggerService
 {
-    private static readonly Lazy<LoggerService> _lazy = new(() => new LoggerService());
-    public static LoggerService Instance => _lazy.Value;
+    /// <summary>登録前に使われたときの例外の文言</summary>
+    private const string NotRegisteredMessage = "ログサービスは起動処理で登録される前に使われました";
+
+    /// <summary>2回目の登録をしようとしたときの例外の文言</summary>
+    private const string AlreadyRegisteredMessage = "ログサービスはすでに登録されています";
+
+    private static LoggerService? _instance;
+
+    /// <summary>アプリ全体で使うログサービス。起動処理で登録される</summary>
+    public static LoggerService Instance
+        => _instance ?? throw new InvalidOperationException(NotRegisteredMessage);
+
+    /// <summary>起動処理から1回だけ呼び、アプリ全体で使うログサービスを登録する</summary>
+    internal static void RegisterInstance(LoggerService instance)
+    {
+        if (_instance != null) throw new InvalidOperationException(AlreadyRegisteredMessage);
+        _instance = instance;
+    }
 
     public ObservableCollection<LogEntry> Entries { get; } = new();
     public ObservableCollection<LogEntry> TodayEntries { get; } = new();
+    private readonly SettingsService _settingsService;
     private readonly string _logDir;
     private readonly object _fileLock = new();
     private Microsoft.Data.Sqlite.SqliteConnection? _debugConn;
@@ -26,13 +43,41 @@ public class LoggerService
 
     /// <summary>ログ行として成立する最短の長さ（"[HH:mm:ss] [LEVEL  ]" を含む最短の行長）</summary>
     private const int MinLogLineLength = 20;
-    private DateTime _currentLogDate = DateTime.Today;
+
+    /// <summary>当日ログとして保持中の日付。コンストラクタで現在のローカル日付を入れる</summary>
+    private DateTime _currentLogDate;
+
+    /// <summary>現在時刻の取得元。アプリ本体は実際の時刻（TimeProvider.System）、テストでは固定した時計を渡す</summary>
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// 現在のローカル時刻。実際の時刻を直接読んでいたときと同じく、ローカル時刻の印（DateTimeKind.Local）を付けて返す
+    /// </summary>
+    private DateTime LocalNow => DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Local);
 
     /// <summary>動作ログファイル名に使う日付書式</summary>
     private const string LogFileDateFormat = "yyyy-MM-dd";
 
     /// <summary>動作ログファイルの拡張子</summary>
     private const string LogFileExtension = ".log";
+
+    /// <summary>詳細ログ（trace DB）のファイル名の頭の部分</summary>
+    private const string TraceDbFilePrefix = "trace_";
+
+    /// <summary>詳細ログ（trace DB）のファイル名に使う日付書式</summary>
+    private const string TraceDbFileDateFormat = "yyyyMMdd";
+
+    /// <summary>詳細ログ（trace DB）のファイルの拡張子</summary>
+    private const string TraceDbFileExtension = ".db";
+
+    /// <summary>ファイル名の探し方で「任意の文字列」を表すワイルドカード</summary>
+    private const string FileNameWildcard = "*";
+
+    /// <summary>動作ログファイルを探す形（"*.log"）</summary>
+    private const string LogFileSearchPattern = FileNameWildcard + LogFileExtension;
+
+    /// <summary>詳細ログ（trace DB）のファイルを探す形（"trace_*.db"）</summary>
+    private const string TraceDbFileSearchPattern = TraceDbFilePrefix + FileNameWildcard + TraceDbFileExtension;
 
     /// <summary>0時ちょうどの発火を避けるための余裕（秒）。日付が確実に切り替わった後に発火させる</summary>
     private const int DayRollMarginSeconds = 1;
@@ -42,9 +87,27 @@ public class LoggerService
 
     private DispatcherTimer? _dayRollTimer;
 
-    private LoggerService()
+    /// <summary>エラー記録ファイルに残す種別名：起動時の当日ログ読み込みの失敗</summary>
+    private const string TodayLogLoadFailedKind = "当日ログの読み込みに失敗";
+
+    /// <summary>エラー記録ファイルに残す種別名：古いログの自動削除の失敗</summary>
+    private const string OldLogDeleteFailedKind = "古いログの削除に失敗";
+
+    /// <summary>古いログの削除失敗の本文書式（{0}=失敗件数、{1}=最初の失敗の原因）</summary>
+    private const string OldLogDeleteFailedMessageFormat = "{0}件（最初の原因: {1}）";
+
+    /// <summary>エラー記録ファイルに残す種別名：詳細ログ（trace DB）の書き込みの失敗</summary>
+    private const string DebugDbWriteFailedKind = "詳細ログの書き込みに失敗";
+
+    /// <summary>詳細ログの書き込み失敗を記録済みか（0=未記録、1=記録済み）。起動中に1回だけ記録するために使う</summary>
+    private int _debugDbWriteFailureRecorded = 0;
+
+    internal LoggerService(SettingsService settingsService, TimeProvider timeProvider)
     {
-        _logDir = Path.Combine(SettingsService.Instance.AppDataDir, AppConstants.DirLogs);
+        _settingsService = settingsService;
+        _timeProvider    = timeProvider;
+        _currentLogDate  = LocalNow.Date;
+        _logDir = Path.Combine(_settingsService.AppDataDir, AppConstants.DirLogs);
         Directory.CreateDirectory(_logDir);
         LoadTodayLogFile();
     }
@@ -53,17 +116,21 @@ public class LoggerService
     {
         try
         {
-            var path = BuildLogFilePath(DateTime.Today);
+            var today = LocalNow.Date;
+            var path = BuildLogFilePath(today);
             if (!File.Exists(path)) return;
             var lines = File.ReadAllLines(path);
             var start = Math.Max(0, lines.Length - MaxTodayEntries);
             for (var lineIndex = start; lineIndex < lines.Length; lineIndex++)
             {
-                var entry = ParseLogLine(lines[lineIndex], DateTime.Today);
+                var entry = ParseLogLine(lines[lineIndex], today);
                 if (entry != null) TodayEntries.Add(entry);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            CrashLogWriter.WriteLine(TodayLogLoadFailedKind, ex.Message);
+        }
     }
 
     /// <summary>指定日付の動作ログファイル（.log）のパスを返す</summary>
@@ -108,15 +175,21 @@ public class LoggerService
         return new LogEntry { Timestamp = date + time, Level = level, Message = message, ChannelName = channelName };
     }
 
-    public void Log(string message, LogLevel level, string? channelName, LogCategory category)
+    /// <summary>現在時刻のログ項目を作る</summary>
+    private LogEntry CreateEntry(string message, LogLevel level, string? channelName)
     {
-        var entry = new LogEntry
+        return new LogEntry
         {
-            Timestamp   = DateTime.Now,
+            Timestamp   = LocalNow,
             Level       = level,
             Message     = message,
             ChannelName = channelName
         };
+    }
+
+    public void Log(string message, LogLevel level, string? channelName, LogCategory category)
+    {
+        var entry = CreateEntry(message, level, channelName);
 
         WriteToDebugDb(entry, category);
         if (level == LogLevel.Debug) return;
@@ -144,6 +217,12 @@ public class LoggerService
             RollLogDateIfAdvanced(entry.Timestamp);
             TodayEntries.Add(entry);
             _unsavedEntryCount++;
+            // 上限超過で先頭を削除する前に、削除される行が未出力ならファイルへ書き出す（黙って失われるのを防ぐ）
+            if (TodayEntries.Count > MaxTodayEntries && _unsavedEntryCount >= TodayEntries.Count)
+            {
+                try { AppendUnsavedEntriesToFile(_currentLogDate); }
+                catch { /* ログ処理の中のためログは出さず、そのまま削除へ進む */ }
+            }
             while (TodayEntries.Count > MaxTodayEntries)
                 TodayEntries.RemoveAt(0);
         });
@@ -235,14 +314,17 @@ public class LoggerService
         dayRollTimer.Tick += (_, _) =>
         {
             dayRollTimer.Stop();
-            RollLogDateIfAdvanced(DateTime.Now);
+            RollLogDateIfAdvanced(LocalNow);
             ScheduleNextDayRoll();
         };
         _dayRollTimer = dayRollTimer;
         ScheduleNextDayRoll();
     }
 
-    /// <summary>次のローカル0時 + 余裕の時刻に発火するようタイマーを張り直す</summary>
+    /// <summary>
+    /// 次のローカル0時 + 余裕の時刻に発火するようタイマーを張り直す。
+    /// 実際のタイマーの発火に使うため、差し替え可能な時計（_timeProvider）ではなく実際の時刻を使う
+    /// </summary>
     private void ScheduleNextDayRoll()
     {
         if (_dayRollTimer == null) return;
@@ -261,7 +343,7 @@ public class LoggerService
     /// <summary>動作ログウィンドウの「ファイルへ保存」ボタンから呼ばれる。未出力分だけをその日の.logファイルの末尾へ追記し、追記した件数を返す</summary>
     public int SaveTodayLogToFile()
     {
-        RollLogDateIfAdvanced(DateTime.Now);
+        RollLogDateIfAdvanced(LocalNow);
         return AppendUnsavedEntriesToFile(_currentLogDate);
     }
 
@@ -284,8 +366,8 @@ public class LoggerService
     /// <summary>指定日数より古いログファイルを削除する</summary>
     public (int deleted, long freedBytes) CleanOldLogs(int retentionDays)
     {
-        int deleted = 0;
-        long freed  = 0;
+        // 削除件数・解放バイト数・削除に失敗した件数・最初の失敗の内容。途中で例外になっても、それまでの集計を返す
+        var tally = (Deleted: 0, Freed: 0L, FailedCount: 0, FirstFailureMessage: (string?)null);
         try
         {
             // -1 = 無制限（削除しない）
@@ -293,46 +375,69 @@ public class LoggerService
 
             // 0日 = 当日のみ残す（昨日以前を削除）
             // N日 = N日前より古いものを削除
-            var today  = DateTime.Today;
+            // 判定の基準の「今」は差し替え可能な時計から取り、比べる相手のファイルの更新日時は実際のファイルの値を使う
+            var now    = LocalNow;
+            var today  = now.Date;
             var cutoff = retentionDays == 0
                 ? today  // 今日より前（昨日以前）を削除
-                : DateTime.Now.AddDays(-retentionDays);
+                : now.AddDays(-retentionDays);
 
-            foreach (var file in Directory.GetFiles(_logDir, "*.log"))
-            {
-                var info = new FileInfo(file);
-                var fileDate = info.LastWriteTime.Date;
-
-                var shouldDelete = retentionDays == 0
-                    ? fileDate < today          // 当日以外を削除
-                    : info.LastWriteTime < cutoff;
-
-                if (shouldDelete)
-                {
-                    freed += info.Length;
-                    File.Delete(file);
-                    deleted++;
-                }
-            }
+            DeleteExpiredFiles(LogFileSearchPattern, retentionDays, today, cutoff, ref tally);
 
             // traceDBも同じ保持期間でクリーンアップ
-            foreach (var file in Directory.GetFiles(_logDir, "trace_*.db"))
-            {
-                var info = new FileInfo(file);
-                var shouldDelete = retentionDays == 0
-                    ? info.LastWriteTime.Date < today
-                    : info.LastWriteTime < cutoff;
+            DeleteExpiredFiles(TraceDbFileSearchPattern, retentionDays, today, cutoff, ref tally);
 
-                if (shouldDelete)
-                {
-                    freed += info.Length;
-                    File.Delete(file);
-                    deleted++;
-                }
+            if (tally.FailedCount > 0)
+            {
+                CrashLogWriter.WriteLine(
+                    OldLogDeleteFailedKind,
+                    string.Format(OldLogDeleteFailedMessageFormat, tally.FailedCount, tally.FirstFailureMessage));
             }
         }
-        catch { }
-        return (deleted, freed);
+        catch (Exception ex)
+        {
+            CrashLogWriter.WriteLine(OldLogDeleteFailedKind, ex.Message);
+        }
+        return (tally.Deleted, tally.Freed);
+    }
+
+    /// <summary>
+    /// ログフォルダ内の searchPattern に合うファイルのうち、保持期間を過ぎたものを削除し、結果を tally に加算する。
+    /// 削除に失敗したファイルは飛ばして次へ進み、失敗件数と最初の失敗の内容を記録する
+    /// </summary>
+    private void DeleteExpiredFiles(
+        string searchPattern, int retentionDays, DateTime today, DateTime cutoff,
+        ref (int Deleted, long Freed, int FailedCount, string? FirstFailureMessage) tally)
+    {
+        foreach (var file in Directory.GetFiles(_logDir, searchPattern))
+        {
+            var info = new FileInfo(file);
+            if (!IsExpiredLogFile(info.LastWriteTime, retentionDays, today, cutoff)) continue;
+
+            try
+            {
+                File.Delete(file);
+                tally.Freed += info.Length;
+                tally.Deleted++;
+            }
+            catch (Exception deleteException)
+            {
+                // 失敗したファイルは飛ばして次のファイルへ進む
+                tally.FailedCount++;
+                tally.FirstFailureMessage ??= deleteException.Message;
+            }
+        }
+    }
+
+    /// <summary>
+    /// ファイルの更新日時が保持期間を過ぎているか。保持日数0は当日以外（今日より前の日付）、
+    /// それ以外は基準時刻（cutoff）より前を過ぎたとみなす
+    /// </summary>
+    private static bool IsExpiredLogFile(DateTime lastWriteTime, int retentionDays, DateTime today, DateTime cutoff)
+    {
+        return retentionDays == 0
+            ? lastWriteTime.Date < today          // 当日以外を削除
+            : lastWriteTime < cutoff;
     }
 
     /// <summary>ログフォルダの統計情報を取得する</summary>
@@ -340,7 +445,7 @@ public class LoggerService
     {
         try
         {
-            var files = Directory.GetFiles(_logDir, "*.log")
+            var files = Directory.GetFiles(_logDir, LogFileSearchPattern)
                 .Select(f => new FileInfo(f))
                 .OrderBy(f => f.LastWriteTime)
                 .ToList();
@@ -360,13 +465,7 @@ public class LoggerService
 
     public void LogError(string message, LogLevel level, string? channelName = null)
     {
-        var entry = new LogEntry
-        {
-            Timestamp   = DateTime.Now,
-            Level       = level,
-            Message     = message,
-            ChannelName = channelName
-        };
+        var entry = CreateEntry(message, level, channelName);
 
         Application.Current?.Dispatcher.InvokeAsync(() =>
         {
@@ -393,30 +492,39 @@ public class LoggerService
         _debugConn   = null;
         _debugDbDate = date;
 
-        var path = Path.Combine(_logDir, $"trace_{date:yyyyMMdd}.db");
+        var path = Path.Combine(_logDir, TraceDbFilePrefix + date.ToString(TraceDbFileDateFormat) + TraceDbFileExtension);
         var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path}");
-        conn.Open();
-        using (var cmd = conn.CreateCommand())
+        try
         {
-            cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS log (
-                    id  INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ts  INTEGER NOT NULL,
-                    lvl INTEGER NOT NULL,
-                    ch  TEXT,
-                    cat TEXT,
-                    msg TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_ts ON log(ts);
-                """;
-            cmd.ExecuteNonQuery();
+            conn.Open();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = """
+                    CREATE TABLE IF NOT EXISTS log (
+                        id  INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ts  INTEGER NOT NULL,
+                        lvl INTEGER NOT NULL,
+                        ch  TEXT,
+                        cat TEXT,
+                        msg TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_ts ON log(ts);
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+        }
+        catch
+        {
+            // 失敗の記録は呼び出し元に任せ、ここでは開きかけの接続だけを閉じる
+            conn.Dispose();
+            throw;
         }
         _debugConn = conn;   // オープン・テーブル作成が成功してから確定
     }
 
     private void WriteToDebugDb(LogEntry entry, LogCategory category)
     {
-        if (!SettingsService.Instance.Settings.TraceLogEnabled) return;
+        if (!_settingsService.Settings.TraceLogEnabled) return;
         try
         {
             lock (_dbLock)
@@ -433,7 +541,14 @@ public class LoggerService
                 cmd.ExecuteNonQuery();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // ログ1件ごとに呼ばれるため、失敗が続いても記録ファイルがあふれないよう起動中に1回だけ記録する
+            if (Interlocked.Exchange(ref _debugDbWriteFailureRecorded, 1) == 0)
+            {
+                CrashLogWriter.WriteLine(DebugDbWriteFailedKind, ex.Message);
+            }
+        }
     }
 
     /// <summary>保持しているトレースDB接続を閉じる（アプリ終了時に呼ぶ）。</summary>

@@ -12,8 +12,7 @@ public static class DebugServiceLoader
     private static IDebugChannelService? _service;
     private static bool _loaded;
     private static readonly string _dllPath = Path.Combine(
-        Path.GetDirectoryName(Environment.ProcessPath
-            ?? Assembly.GetExecutingAssembly().Location) ?? "",
+        Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
         "YTNotifier.Debug.dll");
 
     public static IDebugChannelService? GetService()

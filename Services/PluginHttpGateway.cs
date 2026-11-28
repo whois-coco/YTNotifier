@@ -9,6 +9,7 @@ namespace YTNotifier.Services;
 /// <summary>
 /// プラグインへ公開する、接続先を限定した通信の道具。
 /// 許可した接続先（Gemini API・YouTube）以外へは一切つながらない。
+/// Gemini 宛ては文章生成の呼び出し（POST …/v1beta/models/{モデル名}:generateContent）のみ許可する。
 /// </summary>
 public sealed class PluginHttpGateway
 {
@@ -26,6 +27,15 @@ public sealed class PluginHttpGateway
     private const string AllowedScheme    = "https";
     private const string ApiKeyHeaderName = "x-goog-api-key";
     private const string ContentTypeHeaderName = "Content-Type";
+
+    /// <summary>Gemini 宛てで許可する方式</summary>
+    private const string GeminiAllowedMethod = "POST";
+
+    /// <summary>Gemini 宛てで許可する宛先（パス部分）の先頭部分</summary>
+    private const string GeminiAllowedPathPrefix = "/v1beta/models/";
+
+    /// <summary>Gemini 宛てで許可する宛先（パス部分）の末尾部分（文章生成の呼び出し）</summary>
+    private const string GeminiAllowedPathSuffix = ":generateContent";
 
     /// <summary>受信量の上限（10MB）。要約結果のテキスト応答に対して十分な余裕を見た値</summary>
     private const long MaxResponseBytes = 10 * 1024 * 1024;
@@ -50,9 +60,15 @@ public sealed class PluginHttpGateway
 
     private readonly string _apiKey;
 
+    private readonly UsageStatsStore _usageStats;
+
     private int _callCount;
 
-    public PluginHttpGateway(string apiKey) => _apiKey = apiKey;
+    public PluginHttpGateway(string apiKey, UsageStatsStore usageStats)
+    {
+        _apiKey     = apiKey;
+        _usageStats = usageStats;
+    }
 
     /// <summary>
     /// プラグインから呼ばれる唯一の外部アクセス手段。許可ホスト以外・許可外スキーム・URL として
@@ -73,6 +89,19 @@ public sealed class PluginHttpGateway
             if (!string.Equals(uri.Scheme, AllowedScheme, StringComparison.OrdinalIgnoreCase) || !hostAllowed)
             {
                 return BuildResult(0, "");
+            }
+
+            // Gemini 宛ては文章生成の呼び出しだけを通す（APIキーを付けたまま他の機能を呼ばせない）
+            if (string.Equals(uri.Host, GeminiHost, StringComparison.OrdinalIgnoreCase))
+            {
+                var isAllowedGeminiCall =
+                    string.Equals(method, GeminiAllowedMethod, StringComparison.OrdinalIgnoreCase)
+                    && uri.AbsolutePath.StartsWith(GeminiAllowedPathPrefix, StringComparison.Ordinal)
+                    && uri.AbsolutePath.EndsWith(GeminiAllowedPathSuffix, StringComparison.Ordinal);
+                if (!isAllowedGeminiCall)
+                {
+                    return BuildResult(0, "");
+                }
             }
 
             using var request = new HttpRequestMessage(new HttpMethod(method), uri);
@@ -101,7 +130,7 @@ public sealed class PluginHttpGateway
             // 要約用APIキーは Gemini 宛のときだけ付与する（YouTube へは渡さない）
             if (string.Equals(uri.Host, GeminiHost, StringComparison.OrdinalIgnoreCase))
             {
-                SettingsService.Instance.UsageStats.AddGeminiRequest();
+                _usageStats.AddGeminiRequest();
                 request.Headers.TryAddWithoutValidation(ApiKeyHeaderName, _apiKey);
             }
 

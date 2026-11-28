@@ -1,6 +1,5 @@
 using Newtonsoft.Json;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using YTNotifier.Constants;
 
@@ -8,31 +7,29 @@ namespace YTNotifier.Services;
 
 /// <summary>
 /// APIキーを AES-256 で難読化して api_key.dat に保存/読み込みするサービス。
-/// 鍵は固定パスワード・固定ソルトから PBKDF2 で導出する（難読化目的）。
+/// 鍵は固定パスワード・固定ソルトから PBKDF2 で導出する（難読化目的）。暗号化の手順は FixedKeyCipher を使う。
 /// </summary>
 public static class ApiKeyService
 {
-    // 固定ソルト（難読化目的。変更するとexisting api_key.datが読めなくなるため変更禁止）
+    // 固定パスワード（難読化目的。変更すると既存の api_key.dat が読めなくなるため変更禁止）
+    private const string Secret = "YTNotifier_v1_ApiKey_Secret";
+
+    // 固定ソルト（難読化目的。変更すると既存の api_key.dat が読めなくなるため変更禁止）
     private static readonly byte[] Salt = new byte[]
     {
         0x59, 0x54, 0x4E, 0x6F, 0x74, 0x69, 0x66, 0x69,
         0x65, 0x72, 0x41, 0x70, 0x70, 0x4B, 0x65, 0x79
     };
-    private const int Iterations = 10000;
-    private const int KeySize    = 32; // AES-256
-    private const int IvSize     = 16;
+
+    // 旧形式（複数キーのJSON一覧）の復号結果の先頭文字
+    private const string LegacyKeyListPrefix = "[";
+    private const string KeyFormatMigrationFailedKind = "APIキーの形式移行に失敗";
 
     private static string GetPath(string appDataDir)
         => Path.Combine(appDataDir, AppConstants.FileApiKey);
 
     private static byte[] DeriveKey()
-    {
-        return Rfc2898DeriveBytes.Pbkdf2(
-            "YTNotifier_v1_ApiKey_Secret",
-            Salt, Iterations,
-            HashAlgorithmName.SHA256,
-            KeySize);
-    }
+        => FixedKeyCipher.DeriveKey(Secret, Salt);
 
     /// <summary>APIキーを暗号化して api_key.dat に保存する</summary>
     public static void Save(string appDataDir, string apiKey)
@@ -44,22 +41,10 @@ public static class ApiKeyService
             return;
         }
 
-        var plainText  = apiKey;
-        var key        = DeriveKey();
-        using var aes  = Aes.Create();
-        aes.Key        = key;
-        aes.GenerateIV();
+        var plainBytes   = Encoding.UTF8.GetBytes(apiKey);
+        var encrypted    = FixedKeyCipher.Encrypt(plainBytes, DeriveKey());
 
-        using var ms       = new MemoryStream();
-        ms.Write(aes.IV, 0, IvSize);
-
-        using var enc      = aes.CreateEncryptor();
-        using var cs       = new CryptoStream(ms, enc, CryptoStreamMode.Write);
-        var plainBytes     = Encoding.UTF8.GetBytes(plainText);
-        cs.Write(plainBytes, 0, plainBytes.Length);
-        cs.FlushFinalBlock();
-
-        File.WriteAllBytes(GetPath(appDataDir), ms.ToArray());
+        SettingsFileStore.WriteAtomic(GetPath(appDataDir), encrypted);
     }
 
     /// <summary>api_key.dat を復号してAPIキーを返す。失敗時は空文字</summary>
@@ -70,30 +55,20 @@ public static class ApiKeyService
             var path = GetPath(appDataDir);
             if (!File.Exists(path)) return string.Empty;
 
-            var data = File.ReadAllBytes(path);
-            if (data.Length <= IvSize) return string.Empty;
+            // 短すぎる・壊れているファイルは復号で例外になり、空文字を返す
+            var data           = File.ReadAllBytes(path);
+            var decryptedBytes = FixedKeyCipher.Decrypt(data, DeriveKey());
 
-            var iv         = data[..IvSize];
-            var cipher     = data[IvSize..];
-            var key        = DeriveKey();
+            // 変更前と同じ読み方にする（先頭に UTF-8 の BOM があれば取り除く。古い版で保存したファイルとの互換のため）
+            using var plainStream = new MemoryStream(decryptedBytes);
+            using var reader      = new StreamReader(plainStream, Encoding.UTF8);
+            var decrypted         = reader.ReadToEnd();
 
-            using var aes  = Aes.Create();
-            aes.Key        = key;
-            aes.IV         = iv;
-
-            using var dec  = aes.CreateDecryptor();
-            using var ms   = new MemoryStream(cipher);
-            using var cs   = new CryptoStream(ms, dec, CryptoStreamMode.Read);
-            using var sr   = new StreamReader(cs, Encoding.UTF8);
-            var decrypted  = sr.ReadToEnd();
-
-            // 旧フォーマット（複数キーのJSONリスト）の互換処理: 先頭の1件のみ採用する
-            try
+            // 旧形式（複数キーのJSON一覧）は今の形式へ移行する。今の形式のキーは一覧として読み取らない
+            if (decrypted.TrimStart().StartsWith(LegacyKeyListPrefix, StringComparison.Ordinal))
             {
-                var list = Newtonsoft.Json.JsonConvert.DeserializeObject<List<string>>(decrypted);
-                if (list != null) return list.FirstOrDefault(k => !string.IsNullOrEmpty(k)) ?? string.Empty;
+                return MigrateLegacyKeyList(appDataDir, decrypted);
             }
-            catch { }
 
             return decrypted;
         }
@@ -101,6 +76,46 @@ public static class ApiKeyService
         {
             return string.Empty;
         }
+    }
+
+    /// <summary>
+    /// 旧形式の一覧から空でない最初のキーを取り出し、今の形式で保存し直して返す。
+    /// 一覧として読み取れない場合は復号した文字列をそのまま返し、空でないキーがなければ空文字を返す。
+    /// 保存し直しに失敗しても取り出したキーを返す（次回の読み込みで再度移行する）。
+    /// </summary>
+    private static string MigrateLegacyKeyList(string appDataDir, string decrypted)
+    {
+        List<string>? legacyKeys;
+        try
+        {
+            legacyKeys = JsonConvert.DeserializeObject<List<string>>(decrypted);
+        }
+        catch (JsonException)
+        {
+            return decrypted;
+        }
+
+        if (legacyKeys == null)
+        {
+            return decrypted;
+        }
+
+        var firstKey = legacyKeys.FirstOrDefault(k => !string.IsNullOrEmpty(k));
+        if (firstKey == null)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            Save(appDataDir, firstKey);
+        }
+        catch (Exception ex)
+        {
+            CrashLogWriter.WriteLine(KeyFormatMigrationFailedKind, ex.Message);
+        }
+
+        return firstKey;
     }
 
 }

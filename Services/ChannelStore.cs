@@ -14,11 +14,23 @@ public sealed class ChannelStore
     private readonly SettingsService _core;
 
     private List<ChannelInfo> _channels = new();
-    public List<CategoryInfo> Categories { get; private set; } = new();
-    public List<CategoryInfo> DormantCategories { get; private set; } = new();
+    private List<CategoryInfo> _categories = new();
+    private List<CategoryInfo> _dormantCategories = new();
 
     // Channels/Categories への並行アクセスを直列化するロック
     private readonly object _persistLock = new();
+
+    /// <summary>通常カテゴリ一覧の写し。一覧への追加・削除・並べ替えは ChannelStore のメソッドで行う</summary>
+    public List<CategoryInfo> Categories
+    {
+        get { lock (_persistLock) return _categories.ToList(); }
+    }
+
+    /// <summary>休眠カテゴリ一覧の写し。一覧への追加・削除・並べ替えは ChannelStore のメソッドで行う</summary>
+    public List<CategoryInfo> DormantCategories
+    {
+        get { lock (_persistLock) return _dormantCategories.ToList(); }
+    }
 
     internal ChannelStore(SettingsFileStore fileStore, SettingsService core)
     {
@@ -43,15 +55,6 @@ public sealed class ChannelStore
     /// <summary>ロックを取らずにチャンネル一覧へ直接アクセスする（読み込み処理の内部専用）</summary>
     internal List<ChannelInfo> ChannelList => _channels;
 
-    /// <summary>チャンネル一覧と待機リストのロックを保持したまま期限切れ猶予エントリの掃除を行う</summary>
-    internal bool CleanupExpiredGraceEntriesLocked()
-    {
-        lock (_persistLock)
-        {
-            return MonitorService.RunUnderPendingListLock(() => ChannelMigrator.CleanupExpiredGraceEntries(_channels));
-        }
-    }
-
     // ===== チャンネルの読み込み・保存 =====
 
     internal void LoadChannels()
@@ -61,12 +64,12 @@ public sealed class ChannelStore
             if (File.Exists(_fileStore.ChannelsPath))
             {
                 var json = File.ReadAllText(_fileStore.ChannelsPath);
-                _channels = JsonConvert.DeserializeObject<List<ChannelInfo>>(json) ?? new List<ChannelInfo>();
+                _channels = SettingsFileStore.DeserializeRequired<List<ChannelInfo>>(json);
             }
         }
         catch (Exception ex)
         {
-            _fileStore.WriteSaveError("LoadChannels", ex.Message);
+            _core.RecordLoadFailure(_fileStore.ChannelsPath, "LoadChannels", ex);
             _channels = new List<ChannelInfo>();
         }
 
@@ -74,7 +77,6 @@ public sealed class ChannelStore
         migrated |= ChannelMigrator.MigrateNotifyUpcomingToNullable(_channels);
         migrated |= ChannelMigrator.MigrateUpcomingNotifyMode(_channels, _core.Settings, _core.SaveSettings);
         migrated |= ChannelMigrator.MigrateUpcomingNotifySplit(_channels, _core.Settings, _core.SaveSettings);
-        migrated |= CleanupExpiredGraceEntriesLocked();
         if (migrated) { SaveChannelsSilent(); _core.MarkDirty(); }
     }
 
@@ -227,13 +229,13 @@ public sealed class ChannelStore
             if (File.Exists(_fileStore.CategoriesPath))
             {
                 var json = File.ReadAllText(_fileStore.CategoriesPath);
-                Categories = JsonConvert.DeserializeObject<List<CategoryInfo>>(json) ?? new();
+                _categories = SettingsFileStore.DeserializeRequired<List<CategoryInfo>>(json);
             }
         }
         catch (Exception ex)
         {
-            _fileStore.WriteSaveError("LoadCategories", ex.Message);
-            Categories = new();
+            _core.RecordLoadFailure(_fileStore.CategoriesPath, "LoadCategories", ex);
+            _categories = new();
         }
     }
 
@@ -244,13 +246,13 @@ public sealed class ChannelStore
             if (File.Exists(_fileStore.DormantCategoriesPath))
             {
                 var json = File.ReadAllText(_fileStore.DormantCategoriesPath);
-                DormantCategories = JsonConvert.DeserializeObject<List<CategoryInfo>>(json) ?? new();
+                _dormantCategories = SettingsFileStore.DeserializeRequired<List<CategoryInfo>>(json);
             }
         }
         catch (Exception ex)
         {
-            _fileStore.WriteSaveError("LoadDormantCategories", ex.Message);
-            DormantCategories = new();
+            _core.RecordLoadFailure(_fileStore.DormantCategoriesPath, "LoadDormantCategories", ex);
+            _dormantCategories = new();
         }
     }
 
@@ -262,30 +264,31 @@ public sealed class ChannelStore
         {
             string json;
             lock (_persistLock)
-                json = JsonConvert.SerializeObject(DormantCategories, Formatting.Indented);
+                json = JsonConvert.SerializeObject(_dormantCategories, Formatting.Indented);
             SettingsFileStore.WriteAtomic(_fileStore.DormantCategoriesPath, json);
             if (markDirty) _core.MarkDirty();
         }
         catch (Exception ex) { _fileStore.WriteSaveError("SaveDormantCategories", ex.Message); }
     }
 
-    public void SaveCategories() => SaveCategoriesInternal();
+    public void SaveCategories() => SaveCategoriesInternal(markDirty: true);
 
-    internal void SaveCategoriesInternal()
+    internal void SaveCategoriesInternal(bool markDirty)
     {
         try
         {
             string json;
             lock (_persistLock)
-                json = JsonConvert.SerializeObject(Categories, Formatting.Indented);
+                json = JsonConvert.SerializeObject(_categories, Formatting.Indented);
             SettingsFileStore.WriteAtomic(_fileStore.CategoriesPath, json);
+            if (markDirty) _core.MarkDirty();
         }
         catch (Exception ex) { _fileStore.WriteSaveError("SaveCategories", ex.Message); }
     }
 
     // ===== カテゴリ操作の共通処理（監視カテゴリ・休眠カテゴリで共用） =====
     // save には SaveCategories / SaveDormantCategories を渡す
-    //（ダーティフラグの扱いの差は各保存メソッド側で維持される）
+    //（どちらの保存メソッドも、書き出しに成功するとダーティフラグを立てる）
 
     // カテゴリ名の重複判定で共通使用（大文字小文字を無視）
     private static bool CategoryNameEquals(string firstName, string secondName) => firstName.Equals(secondName, StringComparison.OrdinalIgnoreCase);
@@ -398,34 +401,82 @@ public sealed class ChannelStore
         SaveChannels();
     }
 
+    private CategoryInfo? MoveCategoryCore(List<CategoryInfo> categories, string movingCategoryId, string? beforeCategoryId)
+    {
+        CategoryInfo movingCategory;
+        lock (_persistLock)
+        {
+            var sourceIndex = categories.FindIndex(c => c.CategoryId == movingCategoryId);
+            if (sourceIndex < 0) return null;
+
+            var destinationIndex = beforeCategoryId == null
+                ? categories.Count
+                : categories.FindIndex(c => c.CategoryId == beforeCategoryId);
+            if (destinationIndex < 0) return null;
+
+            // 移動先が自分の位置か直後なら並びは変わらない
+            if (destinationIndex == sourceIndex || destinationIndex == sourceIndex + 1) return null;
+
+            movingCategory = categories[sourceIndex];
+            categories.RemoveAt(sourceIndex);
+
+            // 取り除いた分、後ろ側の位置は1つ前へずれる
+            var insertIndex = destinationIndex > sourceIndex ? destinationIndex - 1 : destinationIndex;
+            categories.Insert(Math.Clamp(insertIndex, 0, categories.Count), movingCategory);
+
+            for (var sortIndex = 0; sortIndex < categories.Count; sortIndex++)
+                categories[sortIndex].SortOrder = sortIndex;
+        }
+        _core.MarkDirty();
+        return movingCategory;
+    }
+
     // ===== カテゴリ操作の入口 =====
 
-    public CategoryInfo AddCategory(string name)        => AddCategoryCore(Categories,        DormantCategories, SaveCategories,        name);
+    public CategoryInfo AddCategory(string name)        => AddCategoryCore(_categories,        _dormantCategories, SaveCategories,        name);
 
-    public CategoryInfo AddDormantCategory(string name) => AddCategoryCore(DormantCategories, Categories,        SaveDormantCategories, name);
+    public CategoryInfo AddDormantCategory(string name) => AddCategoryCore(_dormantCategories, _categories,        SaveDormantCategories, name);
 
     /// <summary>指定した categoryId の監視カテゴリがあればそのIDを、無ければ同名カテゴリに合流するか新規作成して使用すべきカテゴリIDを返す</summary>
     public string EnsureCategory(string categoryId, string categoryName)
-        => EnsureCategoryCore(Categories, SaveCategories, categoryId, categoryName);
+        => EnsureCategoryCore(_categories, SaveCategories, categoryId, categoryName);
 
     /// <summary>指定した categoryId の休眠カテゴリがあればそのIDを、無ければ同名カテゴリに合流するか新規作成して使用すべきカテゴリIDを返す</summary>
     public string EnsureDormantCategory(string categoryId, string categoryName)
-        => EnsureCategoryCore(DormantCategories, SaveDormantCategories, categoryId, categoryName);
+        => EnsureCategoryCore(_dormantCategories, SaveDormantCategories, categoryId, categoryName);
 
     public void SetDormantChannelCategory(string channelId, string? categoryId)
         => SetChannelCategory(channelId, categoryId);
 
     public void RemoveDormantCategory(string categoryId)
-        => RemoveCategoryCore(DormantCategories, SaveDormantCategories, categoryId, isDormant: true);
+        => RemoveCategoryCore(_dormantCategories, SaveDormantCategories, categoryId, isDormant: true);
 
     public void RenameDormantCategory(string categoryId, string newName)
-        => RenameCategoryCore(DormantCategories, Categories, SaveDormantCategories, categoryId, isDormant: true, newName);
+        => RenameCategoryCore(_dormantCategories, _categories, SaveDormantCategories, categoryId, isDormant: true, newName);
 
     public void RemoveCategory(string categoryId)
-        => RemoveCategoryCore(Categories, SaveCategories, categoryId, isDormant: false);
+        => RemoveCategoryCore(_categories, SaveCategories, categoryId, isDormant: false);
 
     public void RenameCategory(string categoryId, string newName)
-        => RenameCategoryCore(Categories, DormantCategories, SaveCategories, categoryId, isDormant: false, newName);
+        => RenameCategoryCore(_categories, _dormantCategories, SaveCategories, categoryId, isDormant: false, newName);
+
+    /// <summary>通常カテゴリをすべて開く／閉じる</summary>
+    public void SetAllCategoriesCollapsed(bool isCollapsed)
+    {
+        lock (_persistLock)
+        {
+            foreach (var category in _categories) category.IsCollapsed = isCollapsed;
+        }
+        _core.MarkDirty();
+    }
+
+    /// <summary>通常カテゴリを指定カテゴリの前（null なら末尾）へ移動する。移動したらそのカテゴリを、移動しなければ null を返す</summary>
+    public CategoryInfo? MoveCategory(string movingCategoryId, string? beforeCategoryId)
+        => MoveCategoryCore(_categories, movingCategoryId, beforeCategoryId);
+
+    /// <summary>休眠カテゴリを指定カテゴリの前（null なら末尾）へ移動する。移動したらそのカテゴリを、移動しなければ null を返す</summary>
+    public CategoryInfo? MoveDormantCategory(string movingCategoryId, string? beforeCategoryId)
+        => MoveCategoryCore(_dormantCategories, movingCategoryId, beforeCategoryId);
 
     public void SetChannelCategory(string channelId, string? categoryId)
     {

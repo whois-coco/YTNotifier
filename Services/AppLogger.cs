@@ -50,6 +50,7 @@ public enum LogMsg
     QuotaStillSuspended       = 3009,  // {0}=resumeTime
     // 通知
     NotifiedRecordLoadFailed  = 3010,  // {0}=message
+    NotifySoundFailed         = 3011,  // {0}=message
     // その他
     AutoRestored              = 3001,  // {0}=reason
     InvalidChannelId          = 3006,  // {0}=channelId
@@ -193,13 +194,10 @@ public enum LogMsg
     SettingsSubNavSwitched     = 5058,  // {0}=page
     SidebarToggled             = 5059,  // {0}=展開/折り畳み
     ManualCheckTriggered       = 5060,
-    MonitorToggleClicked       = 5061,  // {0}=開始/停止
     // トレイ
     WindowToTray              = 5003,
     TrayWindowOpened          = 5080,
     TrayManualCheckTriggered  = 5081,
-    TrayMonitorStarted        = 5082,
-    TrayMonitorStopped        = 5083,
     // チャンネル追加ウィンドウ
     AddChannelPreviewClicked   = 5065,  // {0}=input
     ContinuousAddModeChanged   = 5066,  // {0}=ON/OFF
@@ -331,6 +329,7 @@ public static class AppLogger
         [LogMsg.QuotaExceededOnSave]       = new(LogLevel.Warning, LogCategory.ChannelDetailWindow, "詳細設定保存: クォータ超過 {1}%(チャンネル: {0})"),
         // 通知
         [LogMsg.NotifiedRecordLoadFailed]  = new(LogLevel.Warning, LogCategory.Notification, "通知済み記録の読み込みに失敗しました: {0}"),
+        [LogMsg.NotifySoundFailed]         = new(LogLevel.Warning, LogCategory.Notification, "通知音の再生に失敗しました: {0}"),
         // その他
         [LogMsg.AutoRestored]              = new(LogLevel.Warning, LogCategory.Backup,       "自動復元を実行しました(理由: {0})"),
         [LogMsg.InvalidChannelId]          = new(LogLevel.Warning, LogCategory.Channel,       "不正なチャンネルID: '{0}'"),
@@ -412,7 +411,7 @@ public static class AppLogger
         [LogMsg.SchedulerWaitingRoomNotify]  = new(LogLevel.Debug,   LogCategory.VideoFilter,  "スケジューラー待機所通知 [{0}]: {1}"),
         [LogMsg.SchedulerGracePeriodStarted] = new(LogLevel.Debug,   LogCategory.VideoFilter,  "スケジューラー集中監視起動: {0}"),
         [LogMsg.SchedulerWakeUp]             = new(LogLevel.Debug,   LogCategory.VideoFilter,  "スケジューラー再計算"),
-        [LogMsg.PendingWindowExpired]        = new(LogLevel.Debug,   LogCategory.VideoFilter,  "監視ウィンドウ終了により予約状態解除: {0}"),
+        [LogMsg.PendingWindowExpired]        = new(LogLevel.Debug,   LogCategory.VideoFilter,  "予定時刻後の集中確認を終了（通常間隔で追跡を継続）: {0}"),
         [LogMsg.MuteWordFilterSkipped]       = new(LogLevel.Debug,   LogCategory.VideoFilter,  "ミュートワードフィルタースキップ: {0}"),
         // 動画検索・表示
         [LogMsg.SearchingVideo]            = new(LogLevel.Debug,   LogCategory.Monitor,      "最新動画を検索中..."),
@@ -481,13 +480,10 @@ public static class AppLogger
         [LogMsg.SettingsSubNavSwitched]     = new(LogLevel.Debug,   LogCategory.Navigation,   "設定サブナビ切替: {0}"),
         [LogMsg.SidebarToggled]             = new(LogLevel.Debug,   LogCategory.Navigation,   "サイドバー{0}"),
         [LogMsg.ManualCheckTriggered]       = new(LogLevel.Debug,   LogCategory.Monitor,      "手動チェック実行"),
-        [LogMsg.MonitorToggleClicked]       = new(LogLevel.Debug,   LogCategory.Monitor,      "監視{0}"),
         // トレイ
         [LogMsg.WindowToTray]              = new(LogLevel.Debug,   LogCategory.Tray,         "ウィンドウをトレイに格納しました"),
         [LogMsg.TrayWindowOpened]          = new(LogLevel.Debug,   LogCategory.Tray,         "トレイ: ウィンドウを開く"),
         [LogMsg.TrayManualCheckTriggered]  = new(LogLevel.Debug,   LogCategory.Tray,         "トレイ: 今すぐチェック"),
-        [LogMsg.TrayMonitorStarted]        = new(LogLevel.Debug,   LogCategory.Tray,         "トレイ: 監視開始"),
-        [LogMsg.TrayMonitorStopped]        = new(LogLevel.Debug,   LogCategory.Tray,         "トレイ: 監視停止"),
         // チャンネル追加ウィンドウ
         [LogMsg.AddChannelPreviewClicked]   = new(LogLevel.Debug,   LogCategory.AddChannelWindow, "チャンネル検索: {0}"),
         [LogMsg.ContinuousAddModeChanged]   = new(LogLevel.Debug,   LogCategory.AddChannelWindow, "連続追加モード: {0}"),

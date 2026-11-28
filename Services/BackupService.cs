@@ -17,6 +17,10 @@ public sealed class BackupService
     private const string SoundFileExtension = ".wav";
     /// <summary>カテゴリファイルの破損を検知して自動復元するときの復元理由</summary>
     private const string RestoreReasonCategoryCorrupted = "カテゴリデータが破損していました";
+    /// <summary>読み込み失敗により自動バックアップを更新しなかったときの記録に使う文脈名</summary>
+    private const string AutoBackupSkippedContext = "SaveAutoBackup";
+    /// <summary>読み込み失敗により自動バックアップを更新しなかったときの記録の本文</summary>
+    private const string AutoBackupSkippedMessage = "読み込みに失敗した状態のため自動バックアップを更新しませんでした";
 
     private readonly SettingsFileStore _fileStore;
     private readonly SettingsService _core;
@@ -30,8 +34,7 @@ public sealed class BackupService
     /// <summary>Sounds フォルダのパス（exe と同じディレクトリ）</summary>
     private static readonly string SoundsDir =
         Path.Combine(
-            Path.GetDirectoryName(Environment.ProcessPath
-                ?? System.Reflection.Assembly.GetExecutingAssembly().Location) ?? "",
+            Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
             AppConstants.DirSounds);
 
     /// <summary>終了時に自動保存するバックアップの保存先</summary>
@@ -47,7 +50,16 @@ public sealed class BackupService
         => string.Equals(Path.GetExtension(fileName), SoundFileExtension,
                          StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>未書き出しの変更をファイルへ反映してから、バックアップを書き出す</summary>
     public string ExportBackup(string destPath, bool includeState = false)
+    {
+        _core.SaveSettingsFilesNow();
+        if (includeState) _core.SaveProgressNow();
+        return WriteBackupFile(destPath, includeState);
+    }
+
+    /// <summary>現在のファイルの内容からバックアップを作成して書き出す</summary>
+    private string WriteBackupFile(string destPath, bool includeState)
     {
         var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
 
@@ -142,8 +154,6 @@ public sealed class BackupService
 
                     var exeDir = Path.GetDirectoryName(
                                      Environment.ProcessPath)
-                              ?? Path.GetDirectoryName(
-                                     System.Reflection.Assembly.GetExecutingAssembly().Location)
                               ?? AppDomain.CurrentDomain.BaseDirectory;
                     exeDir = exeDir.TrimEnd(Path.DirectorySeparatorChar);
                     if (string.IsNullOrEmpty(exeDir)) continue;
@@ -171,14 +181,22 @@ public sealed class BackupService
         }
     }
 
-    /// <summary>アプリ終了時にdirtyなら bkup/auto_backup.ytbk へ保存</summary>
+    /// <summary>
+    /// アプリ終了時にdirtyなら bkup/auto_backup.ytbk へ保存。
+    /// 読み込みに失敗していた場合は、正常だった時点のバックアップを空の内容で上書きしないよう保存しない。
+    /// </summary>
     public void SaveAutoBackupIfDirty()
     {
         if (!_core.IsDirty) return;
+        if (_core.HasLoadFailure)
+        {
+            _fileStore.WriteSaveError(AutoBackupSkippedContext, AutoBackupSkippedMessage);
+            return;
+        }
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(BkupPath)!);
-            ExportBackup(BkupPath);
+            WriteBackupFile(BkupPath, includeState: false);
             _core.ClearDirty();
             AppLogger.Log(LogMsg.BackupSaved);
         }
@@ -224,13 +242,13 @@ public sealed class BackupService
             catch { needRestore = true; restoreReason = "設定ファイルが破損していました"; }
         }
 
-        // 3b. カテゴリファイルの破損（ファイルが存在する場合のみ判定。0件は正常な状態のため復元条件にしない）
+        // 3b. カテゴリファイルの破損（ファイルが存在する場合のみ判定。中身が空のファイルは破損として扱い、0件（[]）は正常な状態のため復元条件にしない）
         if (!needRestore)
         {
             foreach (var categoryFilePath in new[] { _fileStore.CategoriesPath, _fileStore.DormantCategoriesPath })
             {
                 if (!File.Exists(categoryFilePath)) continue;
-                try { JsonConvert.DeserializeObject<List<CategoryInfo>>(File.ReadAllText(categoryFilePath)); }
+                try { SettingsFileStore.DeserializeRequired<List<CategoryInfo>>(File.ReadAllText(categoryFilePath)); }
                 catch { needRestore = true; restoreReason = RestoreReasonCategoryCorrupted; break; }
             }
         }

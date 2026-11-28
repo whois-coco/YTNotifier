@@ -16,8 +16,15 @@ public sealed class UptimeTracker : IDisposable
 
     private const int MillisecondsPerSecond = 1000;
 
+    private readonly SettingsService _settingsService;
+
     private System.Threading.Timer? _timer;
     private DateTime _lastTickUtc;
+
+    public UptimeTracker(SettingsService settingsService)
+    {
+        _settingsService = settingsService;
+    }
 
     /// <summary>記録を開始する</summary>
     public void Start()
@@ -40,7 +47,7 @@ public sealed class UptimeTracker : IDisposable
             // 時計の巻き戻し（0以下）とスリープ復帰（閾値超え）は加算しない
             if (elapsedSeconds <= 0 || elapsedSeconds > DiscardThresholdSeconds) return;
 
-            SettingsService.Instance.UsageStats.AddUptimeSeconds((int)Math.Round(elapsedSeconds));
+            _settingsService.UsageStats.AddUptimeSeconds((int)Math.Round(elapsedSeconds));
         }
         catch
         {

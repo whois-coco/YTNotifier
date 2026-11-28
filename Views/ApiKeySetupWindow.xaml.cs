@@ -85,8 +85,16 @@ public partial class ApiKeySetupWindow : Window
     private int _currentStep = IntroStepIndex;
     private readonly BitmapImage?[] _stepImages = new BitmapImage?[StepByStepImageCount];
 
-    public ApiKeySetupWindow()
+    private readonly SettingsService _settingsService;
+
+    /// <summary>開発者ツール（YTNotifier.Debug）が引数なしで画面を開くための入口。共有の設定サービスを使う</summary>
+    public ApiKeySetupWindow() : this(SettingsService.Instance)
     {
+    }
+
+    public ApiKeySetupWindow(SettingsService settingsService)
+    {
+        _settingsService = settingsService;
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         Loaded += (_, _) =>
@@ -157,7 +165,7 @@ public partial class ApiKeySetupWindow : Window
         if (_currentStep == KeyInputStepIndex) ApiKeyBox.Focus();
     }
 
-    private void NextButton_Click(object sender, RoutedEventArgs e)
+    private void NextButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (_currentStep < ApiKeySetupStepCount - 1)
         {
@@ -166,7 +174,7 @@ public partial class ApiKeySetupWindow : Window
         }
     }
 
-    private void BackButton_Click(object sender, RoutedEventArgs e)
+    private void BackButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (_currentStep > IntroStepIndex)
         {
@@ -175,13 +183,13 @@ public partial class ApiKeySetupWindow : Window
         }
     }
 
-    private void SkipLink_Click(object sender, RoutedEventArgs e)
+    private void SkipLink_Click(object sender, RoutedEventArgs eventArgs)
     {
         _currentStep = KeyInputStepIndex;
         RenderStep();
     }
 
-    private void OpenConsoleButton_Click(object sender, RoutedEventArgs e)
+    private void OpenConsoleButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         BrowserLaunchHelper.OpenUrl(GoogleCloudConsoleUrl);
     }
@@ -191,21 +199,21 @@ public partial class ApiKeySetupWindow : Window
         Array.Clear(_stepImages, 0, _stepImages.Length);
     }
 
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.CaptionDragOnPress(this, e);
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.CaptionDragOnPress(this, eventArgs);
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e)
+    private void CloseButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         // ✕ボタンはアプリ終了
         Application.Current.Shutdown();
     }
 
-    private void ApiKeyBox_KeyDown(object sender, KeyEventArgs e)
+    private void ApiKeyBox_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Enter) SaveButton_Click(sender, e);
+        if (eventArgs.Key == Key.Enter) SaveButton_Click(sender, eventArgs);
     }
 
-    private async void SaveButton_Click(object sender, RoutedEventArgs e)
+    private async void SaveButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         var key = ApiKeyBox.Text.Trim();
         if (string.IsNullOrEmpty(key))
@@ -217,7 +225,7 @@ public partial class ApiKeySetupWindow : Window
         SaveButton.IsEnabled = false;
         try
         {
-            var result = await new YouTubeApiClient().TestApiKeyAsync(key, ApiKeyTestChannelId);
+            var result = await new YouTubeApiClient(_settingsService).TestApiKeyAsync(key, ApiKeyTestChannelId);
             if (result == ApiKeyTestResult.Invalid)
             {
                 System.Windows.MessageBox.Show("入力されたAPIキーは無効です。キーをご確認のうえ、再度入力してください。");
@@ -230,9 +238,7 @@ public partial class ApiKeySetupWindow : Window
                 return;
             }
 
-            SettingsService.Instance.Settings.ApiKey = key;
-            ApiKeyService.Save(SettingsService.Instance.ConfDir, key);
-            SettingsService.Instance.SaveSettings();
+            SettingsChangeService.SaveApiKey(key, _settingsService);
             AppLogger.Log(LogMsg.ApiKeyChanged);
             DiscardStepImages();
             ApiKeySaved = true;
@@ -244,7 +250,7 @@ public partial class ApiKeySetupWindow : Window
         }
     }
 
-    private void RestoreButton_Click(object sender, RoutedEventArgs e)
+    private void RestoreButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
@@ -254,11 +260,11 @@ public partial class ApiKeySetupWindow : Window
         };
         if (dlg.ShowDialog() != true) return;
 
-        var (success, message) = Services.SettingsService.Instance.Backup.ImportBackup(dlg.FileName);
+        var (success, message) = _settingsService.Backup.ImportBackup(dlg.FileName);
         if (success)
         {
             AppLogger.Log(LogMsg.SettingBackupImported, null, System.IO.Path.GetFileName(dlg.FileName));
-            var apiKey = Services.SettingsService.Instance.Settings.ApiKey;
+            var apiKey = _settingsService.Settings.ApiKey;
             if (!string.IsNullOrEmpty(apiKey))
             {
                 ApiKeySaved = true;

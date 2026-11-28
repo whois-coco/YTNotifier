@@ -30,19 +30,30 @@ internal static class NetworkStatusService
         {
             if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
                 return false;
+        }
+        catch
+        {
+            return false;
+        }
 
+        // 接続テスト：応答が OK 以外、または例外（タイムアウト等）の場合は失敗扱いとして Ping で再確認する
+        try
+        {
             using var cts = new System.Threading.CancellationTokenSource(ConnectTestTimeoutMilliseconds);
-            var response = await _httpClient.GetAsync(ConnectTestUrl, cts.Token);
-            var isAvailable = response.StatusCode == System.Net.HttpStatusCode.OK;
+            using var response = await _httpClient.GetAsync(ConnectTestUrl, cts.Token);
+            if (response.StatusCode == System.Net.HttpStatusCode.OK)
+                return true;
+        }
+        catch
+        {
+            // 失敗扱い（下の Ping で再確認する）
+        }
 
-            if (!isAvailable)
-            {
-                using var ping = new System.Net.NetworkInformation.Ping();
-                var reply = await ping.SendPingAsync(FallbackPingTarget, PingTimeoutMilliseconds);
-                isAvailable = reply.Status == System.Net.NetworkInformation.IPStatus.Success;
-            }
-
-            return isAvailable;
+        try
+        {
+            using var ping = new System.Net.NetworkInformation.Ping();
+            var reply = await ping.SendPingAsync(FallbackPingTarget, PingTimeoutMilliseconds);
+            return reply.Status == System.Net.NetworkInformation.IPStatus.Success;
         }
         catch
         {

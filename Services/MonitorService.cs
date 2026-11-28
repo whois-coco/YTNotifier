@@ -1,5 +1,4 @@
-﻿using Application = System.Windows.Application;
-using Timer = System.Threading.Timer;
+﻿using Timer = System.Threading.Timer;
 using YTNotifier.Constants;
 using YTNotifier.Models;
 
@@ -8,11 +7,39 @@ namespace YTNotifier.Services;
 // 部分クラス: 起動・停止・タイマー・一括巡回・クォータ超過
 public partial class MonitorService
 {
-    private static readonly Lazy<MonitorService> _lazy = new(() => new MonitorService());
-    public static MonitorService Instance => _lazy.Value;
+    /// <summary>登録前に使われたときの例外の文言</summary>
+    private const string NotRegisteredMessage = "監視サービスは起動処理で登録される前に使われました";
 
-    /// <summary>ライブ/プレミア配信開始後に継続チェックする猶予回数</summary>
-    private const int GracePeriodAttempts = 10;
+    /// <summary>2回目の登録をしようとしたときの例外の文言</summary>
+    private const string AlreadyRegisteredMessage = "監視サービスはすでに登録されています";
+
+    private static MonitorService? _instance;
+
+    /// <summary>アプリ全体で使う監視サービス。起動処理で登録される</summary>
+    public static MonitorService Instance
+        => _instance ?? throw new InvalidOperationException(NotRegisteredMessage);
+
+    /// <summary>起動処理から1回だけ呼び、アプリ全体で使う監視サービスを登録する</summary>
+    internal static void RegisterInstance(MonitorService instance)
+    {
+        if (_instance != null) throw new InvalidOperationException(AlreadyRegisteredMessage);
+        _instance = instance;
+    }
+
+    /// <summary>1分の秒数</summary>
+    private const int SecondsPerMinute = 60;
+
+    /// <summary>
+    /// ライブ/プレミアの開始予定時刻から行う集中確認の長さ（分）。
+    /// 開始が予定より遅れる配信者を考慮した長さ。集中確認を終えた後は通常間隔で追跡を続ける
+    /// </summary>
+    internal const int GracePeriodMinutes = 15;
+
+    /// <summary>
+    /// ライブ/プレミアの開始予定時刻から行う集中確認の回数。
+    /// 集中確認の長さ（GracePeriodMinutes）を集中確認の間隔（GracePeriodIntervalSeconds）で割って求める
+    /// </summary>
+    internal const int GracePeriodAttempts = GracePeriodMinutes * SecondsPerMinute / GracePeriodIntervalSeconds;
 
     /// <summary>クォータ超過による監視停止・再開予定時刻のログ表示フォーマット</summary>
     private const string QuotaResumeTimeFormat = "M/d HH:mm";
@@ -34,6 +61,24 @@ public partial class MonitorService
     private const int DailyFullScanDelayMinutes = 1;
 
     private readonly IYouTubeApiClient _youtubeClient;
+    private readonly SettingsService _settingsService;
+    private readonly NotifiedRecordService _notifiedRecordService;
+
+    /// <summary>通知・音の送り口。アプリ本体は実際の通知を出す実装（NotificationSender）、テストでは記録するだけの偽物を渡す</summary>
+    private readonly INotificationSender _notificationSender;
+
+    /// <summary>現在時刻の取得元。アプリ本体は実際の時刻（TimeProvider.System）、テストでは固定した時計を渡す</summary>
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// 現在のローカル時刻。実際の時刻を直接読んでいたときと同じく、ローカル時刻の印（DateTimeKind.Local）を付けて返す
+    /// （印が変わると設定ファイルへの日時の書き出し形式が変わるため）
+    /// </summary>
+    private DateTime LocalNow => DateTime.SpecifyKind(_timeProvider.GetLocalNow().DateTime, DateTimeKind.Local);
+
+    /// <summary>現在の UTC 時刻（DateTimeKind.Utc）</summary>
+    private DateTime UtcNow => _timeProvider.GetUtcNow().UtcDateTime;
+
     private Timer? _timer;
     private volatile bool _isRunning      = false;
     private int           _isChecking     = 0;
@@ -42,24 +87,9 @@ public partial class MonitorService
     private readonly object _quotaLock = new();
     private DateTime?       _quotaSuspendedUntil = null;
 
-    // PendingLives/PendingPremieres/ActiveLives/ActivePremieres の構造変更（Add/Remove/Clear系）と、
-    // 監視スレッド外（スケジューラー・UI・状態保存）からの列挙・参照を直列化するロック。
+    // 待機リスト用ロック。実体は実行状態の保存担当（MonitorStateStore）の鍵で、監視・状態保存・休眠移動で共有する。
     // 注意: このロックを保持したまま SettingsService のロックを取るメソッド（Save系/UpdateChannel系）を呼ばないこと
-    private static readonly object _pendingListLock = new();
-
-    // ===== 他クラスからロックを保持したまま処理を実行するための入口 =====
-
-    /// <summary>待機リスト用ロックを保持したまま処理を実行し、その結果を返す</summary>
-    internal static TResult RunUnderPendingListLock<TResult>(Func<TResult> action)
-    {
-        lock (_pendingListLock) return action();
-    }
-
-    /// <summary>待機リスト用ロックを保持したまま処理を実行する</summary>
-    internal static void RunUnderPendingListLock(Action action)
-    {
-        lock (_pendingListLock) action();
-    }
+    private static readonly object _pendingListLock = MonitorStateStore.PendingListLock;
 
     public event Action<bool>? StatusChanged;
     public event Action? ChannelUpdated;
@@ -70,13 +100,37 @@ public partial class MonitorService
     public bool IsRunning => _isRunning;
     public DateTime? QuotaSuspendedUntil { get { lock (_quotaLock) return _quotaSuspendedUntil; } }
 
-    private MonitorService(IYouTubeApiClient? youtubeClient = null)
+    /// <summary>手動チェック（一括・1件）を実行してよいか。当日の実使用量が無効化の閾値未満で、かつクォータ超過による停止中でないとき true</summary>
+    public bool IsManualCheckAllowed()
     {
-        _youtubeClient = youtubeClient ?? new YouTubeApiClient();
-        NotificationService.RegisterToastActivation();
+        var appState    = _settingsService.MonitorState.AppState;
+        var quotaKey    = AppConstants.GetQuotaDayKey(UtcNow);
+        var actualUnits = appState.TodayApiDate == quotaKey ? appState.TodayApiUnits : 0;
+        var actualPct   = actualUnits * 100.0 / ApiQuotaHelper.DailyLimit;
+        return actualPct < ApiQuotaHelper.QuotaDisableThresholdPct
+            && !QuotaSuspendedUntil.HasValue;
     }
 
-    /// <summary>次の :01 秒または :31 秒までの遅延を計算する（最大30秒・遅延最小化）</summary>
+    internal MonitorService(IYouTubeApiClient youtubeClient, SettingsService settingsService, NotifiedRecordService notifiedRecordService, INotificationSender notificationSender, TimeProvider timeProvider)
+    {
+        _youtubeClient         = youtubeClient;
+        _settingsService       = settingsService;
+        _notifiedRecordService = notifiedRecordService;
+        _notificationSender    = notificationSender;
+        _timeProvider          = timeProvider;
+        _settingsService.UsageStats.UsageUpdated += NotifyQuotaUpdated;
+    }
+
+    /// <summary>通知クリックの受け付けを始める。アプリの起動処理から1回だけ呼ぶ（テストでは呼ばない）</summary>
+    internal void StartToastActivation()
+    {
+        NotificationService.RegisterToastActivation(_settingsService, () => ChannelUpdated?.Invoke());
+    }
+
+    /// <summary>
+    /// 次の :01 秒または :31 秒までの遅延を計算する（最大30秒・遅延最小化）。
+    /// 実際のタイマーの発火に使うため、差し替え可能な時計（_timeProvider）ではなく実際の時刻を使う
+    /// </summary>
     private static TimeSpan CalcAlignedDelay()
     {
         var sec = TickIntervalSeconds + AlignedTickSecond - (DateTime.Now.Second % TickIntervalSeconds);
@@ -98,14 +152,14 @@ public partial class MonitorService
         _isRunning      = true;
         _isStartupCheck = true;
 
-        var now      = DateTime.Now;
+        var now      = LocalNow;
         var today    = now.ToString("yyyy-MM-dd");
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         var isNewDay = settings.LastStartupCheckDate != today;
         _startupIsNewDay = isNewDay;
 
         // クォータ超過による監視停止を再起動後も維持する（007）
-        var quotaResumeAt  = SettingsService.Instance.MonitorState.AppState.QuotaSuspendedUntil;
+        var quotaResumeAt  = _settingsService.MonitorState.AppState.QuotaSuspendedUntil;
         var quotaSuspended = quotaResumeAt.HasValue && now < quotaResumeAt.Value;
         if (quotaSuspended)
         {
@@ -113,10 +167,10 @@ public partial class MonitorService
         }
         else if (quotaResumeAt.HasValue)
         {
-            SettingsService.Instance.MonitorState.PersistQuotaSuspension(null); // 期限切れ → 破棄
+            _settingsService.MonitorState.PersistQuotaSuspension(null); // 期限切れ → 破棄
         }
 
-        foreach (var ch in SettingsService.Instance.Channels.GetEnabledChannelsSnapshot())
+        foreach (var ch in _settingsService.Channels.GetEnabledChannelsSnapshot())
         {
             if (quotaSuspended)
                 ch.State.NextCheckAt = quotaResumeAt!.Value;
@@ -129,7 +183,7 @@ public partial class MonitorService
         if (isNewDay)
         {
             settings.LastStartupCheckDate = today;
-            SettingsService.Instance.SaveSettings();
+            _settingsService.SaveSettings();
         }
 
         _timer = new Timer(async _ =>
@@ -138,15 +192,10 @@ public partial class MonitorService
             catch (Exception ex) { AppLogger.Log(LogMsg.CheckFailed, null, ex.Message); }
             finally { ScheduleNextTick(); }
         }, null, TimeSpan.Zero, Timeout.InfiniteTimeSpan);
-        CancellationTokenSource oldCts;
-        lock (_schedulerLock)
-        {
-            oldCts        = _schedulerCts;
-            _schedulerCts = new CancellationTokenSource();
-        }
-        oldCts.Cancel();
-        oldCts.Dispose();
-        _schedulerTask = Task.Run(RunUpcomingSchedulerAsync);
+        // 前回の待機処理が起こされた時点で終了できるよう、回数を先に増やしてから取り消す
+        var schedulerGeneration = Interlocked.Increment(ref _schedulerGeneration);
+        ReplaceSchedulerCancellation();
+        _schedulerTask = Task.Run(() => RunUpcomingSchedulerAsync(schedulerGeneration));
         AppLogger.Log(LogMsg.MonitorStarted, null, AppConstants.AppVersion);
         if (quotaSuspended)
             AppLogger.Log(LogMsg.QuotaStillSuspended, null, quotaResumeAt!.Value.ToString(QuotaResumeTimeFormat));
@@ -159,9 +208,12 @@ public partial class MonitorService
         _timer?.Dispose();
         _timer = null;
         _isRunning = false;
-        CancellationTokenSource schedulerCts;
-        lock (_schedulerLock) schedulerCts = _schedulerCts;
-        schedulerCts.Cancel();
+        // 同時に差し替えられた古い部品（破棄済み）を取り消さないよう、ロックの中で取り消す。
+        // 部品は差し替えない（差し替えると、停止直後に待機へ入る処理が起こされなくなる）
+        lock (_schedulerLock)
+        {
+            _schedulerCts.Cancel();
+        }
         AppLogger.Log(LogMsg.MonitorStopped);
         StatusChanged?.Invoke(false);
     }
@@ -179,68 +231,39 @@ public partial class MonitorService
         if (Interlocked.CompareExchange(ref _isChecking, 1, 0) != 0) return false;
         try
         {
-            var now = DateTime.Now;
+            var now = LocalNow;
 
             // クォータ停止中はスキップ（16:00 リセット後は自動解除）
-            bool resumed = false;
-            lock (_quotaLock)
-            {
-                if (_quotaSuspendedUntil.HasValue)
-                {
-                    if (now < _quotaSuspendedUntil.Value) return false;
-                    _quotaSuspendedUntil = null;
-                    resumed = true;
-                }
-            }
-            if (resumed)
-            {
-                SettingsService.Instance.MonitorState.PersistQuotaSuspension(null);
-                AppLogger.Log(LogMsg.QuotaResumed);
-                StatusChanged?.Invoke(true); // 再開を UI に通知
-            }
-            var allChannels = SettingsService.Instance.Channels.GetEnabledChannelsSnapshot();
+            if (!TryResumeFromQuotaSuspension(now)) return false;
+            var allChannels = _settingsService.Channels.GetEnabledChannelsSnapshot();
 
             // 定時全巡回（クォータリセット＋1分以降の最初のチェックで実行、起動時チェック中を除く、太平洋時間基準で1日1回）
-            var pacificDayKey   = AppConstants.GetQuotaDayKey();
-            var triggerTime     = QuotaResetTimeHelper.GetTodayQuotaResetTime().AddMinutes(DailyFullScanDelayMinutes);
-            var isDailyFullScan = false;
-            if (now >= triggerTime
-                && !_isStartupCheck
-                && SettingsService.Instance.Settings.LastDailyFullScanDate != pacificDayKey)
-            {
-                SettingsService.Instance.Settings.LastDailyFullScanDate = pacificDayKey;
-                SettingsService.Instance.SaveSettings();
-                foreach (var ch in allChannels)
-                    ch.State.NextCheckAt = DateTime.MinValue;
-                isDailyFullScan = true;
-            }
+            var utcNow          = UtcNow;
+            var pacificDayKey   = AppConstants.GetQuotaDayKey(utcNow);
+            var isDailyFullScan = TryBeginDailyFullScan(now, utcNow, pacificDayKey, allChannels);
 
-            // BAN／自主削除判定のトリガー：定時全チェック、または当日初回の起動時チェック（どちらか早い方で1日1回）
+            // BAN／自主削除判定のトリガー：定時全チェック、当日初回の起動時チェック（この2つはどちらか早い方で1日1回）、手動の一括チェック
             var runBanScan = isDailyFullScan || forceAll || (_isStartupCheck && _startupIsNewDay);
             if (!isDailyFullScan && _isStartupCheck && _startupIsNewDay)
             {
                 // 起動時トリガー経由の場合、同日の定時全チェック（太平洋時間トリガー）での二重実行を防ぐ
-                SettingsService.Instance.Settings.LastDailyFullScanDate = pacificDayKey;
-                SettingsService.Instance.SaveSettings();
+                _settingsService.Settings.LastDailyFullScanDate = pacificDayKey;
+                _settingsService.SaveSettings();
             }
 
-            if (runBanScan)
-            {
-                await CheckChannelsAliveAsync(allChannels, LogMsg.ChannelListBanCheckStarted, LogMsg.ChannelListBanCheckCompleted, LogMsg.ChannelListAllAlive);
-                await CheckChannelsAliveAsync(SettingsService.Instance.Channels.GetChannelsSnapshot().Where(c => c.IsDormant).ToList(), LogMsg.DormantListBanCheckStarted, LogMsg.DormantListBanCheckCompleted, LogMsg.DormantListAllAlive);
-                _lastBannedRecheckAt = now;
-            }
-            else
-            {
-                await RecheckBannedChannelsAsync(allChannels, now);
-            }
+            await RunBanScanOrRecheckAsync(runBanScan, allChannels, now);
 
             var dueThreshold = now.AddSeconds(DueCheckToleranceSeconds);
             var channels = allChannels
                 .Where(c => !c.State.IsBanned && (forceAll || c.State.NextCheckAt <= dueThreshold))
                 .ToList();
 
-            if (channels.Count == 0) return true;
+            if (channels.Count == 0)
+            {
+                // 巡回対象0件でも起動時チェックを終えたものとし、存在確認（BAN判定）が繰り返されないようにする
+                _isStartupCheck = false;
+                return true;
+            }
 
             var label = isDailyFullScan ? "定時全チェック" : _isStartupCheck ? "起動時チェック" : "定期チェック";
             AppLogger.Log(LogMsg.CheckStarted, null, label, channels.Count, allChannels.Count);
@@ -258,10 +281,73 @@ public partial class MonitorService
         return true;
     }
 
+    /// <summary>
+    /// クォータ超過による停止中かを確かめる。停止期限前なら false（巡回しない）。
+    /// 期限を過ぎていれば停止を解除し、保存・記録・画面への再開通知を行って true を返す。停止中でなければそのまま true
+    /// </summary>
+    private bool TryResumeFromQuotaSuspension(DateTime now)
+    {
+        bool resumed = false;
+        lock (_quotaLock)
+        {
+            if (_quotaSuspendedUntil.HasValue)
+            {
+                if (now < _quotaSuspendedUntil.Value) return false;
+                _quotaSuspendedUntil = null;
+                resumed = true;
+            }
+        }
+        if (resumed)
+        {
+            _settingsService.MonitorState.PersistQuotaSuspension(null);
+            AppLogger.Log(LogMsg.QuotaResumed);
+            StatusChanged?.Invoke(true); // 再開を UI に通知
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 定時全巡回の開始条件（クォータリセット＋1分以降・起動時チェック中でない・当日未実施）を満たせば、
+    /// 実施日を保存して全チャンネルの次回チェック時刻を即時にし、true を返す
+    /// </summary>
+    private bool TryBeginDailyFullScan(DateTime now, DateTime utcNow, string pacificDayKey, List<ChannelInfo> allChannels)
+    {
+        var triggerTime = QuotaResetTimeHelper.GetTodayQuotaResetTime(utcNow).AddMinutes(DailyFullScanDelayMinutes);
+        if (now >= triggerTime
+            && !_isStartupCheck
+            && _settingsService.Settings.LastDailyFullScanDate != pacificDayKey)
+        {
+            _settingsService.Settings.LastDailyFullScanDate = pacificDayKey;
+            _settingsService.SaveSettings();
+            foreach (var ch in allChannels)
+                ch.State.NextCheckAt = DateTime.MinValue;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// BAN／自主削除判定を行う。判定のきっかけがあれば監視中・休眠中の全チャンネルを判定し、
+    /// なければ判定済みチャンネルの解除確認だけを行う
+    /// </summary>
+    private async Task RunBanScanOrRecheckAsync(bool runBanScan, List<ChannelInfo> allChannels, DateTime now)
+    {
+        if (runBanScan)
+        {
+            await CheckChannelsAliveAsync(allChannels, LogMsg.ChannelListBanCheckStarted, LogMsg.ChannelListBanCheckCompleted, LogMsg.ChannelListAllAlive);
+            await CheckChannelsAliveAsync(_settingsService.Channels.GetChannelsSnapshot().Where(c => c.IsDormant).ToList(), LogMsg.DormantListBanCheckStarted, LogMsg.DormantListBanCheckCompleted, LogMsg.DormantListAllAlive);
+            _lastBannedRecheckAt = now;
+        }
+        else
+        {
+            await RecheckBannedChannelsAsync(allChannels, now);
+        }
+    }
+
     public void ResetNormalChannels(int newIntervalMinutes)
     {
-        var nextCheckAt = DateTime.Now.AddMinutes(newIntervalMinutes);
-        foreach (var ch in SettingsService.Instance.Channels.GetEnabledChannelsSnapshot())
+        var nextCheckAt = LocalNow.AddMinutes(newIntervalMinutes);
+        foreach (var ch in _settingsService.Channels.GetEnabledChannelsSnapshot())
         {
             var hasNormal = ch.MonitorMode == MonitorMode.Normal
                 || (ch.MonitorMode == MonitorMode.Focus
@@ -277,28 +363,27 @@ public partial class MonitorService
         {
             if (_quotaSuspendedUntil.HasValue) return; // 既に処理済み（複数並列タスクの重複呼び出し防止）
 
-            resumeAt             = QuotaResetTimeHelper.GetNextQuotaResetTime();
+            resumeAt             = QuotaResetTimeHelper.GetNextQuotaResetTime(UtcNow);
             _quotaSuspendedUntil = resumeAt;
         }
 
         // ロック外で副作用を実行（デッドロック防止）
-        foreach (var ch in SettingsService.Instance.Channels.GetEnabledChannelsSnapshot())
+        foreach (var ch in _settingsService.Channels.GetEnabledChannelsSnapshot())
         {
             ch.State.NextCheckAt = resumeAt;
-            SettingsService.Instance.Channels.UpdateChannelSilent(ch);
+            _settingsService.Channels.UpdateChannelSilent(ch);
         }
 
-        SettingsService.Instance.MonitorState.PersistQuotaSuspension(resumeAt);
+        _settingsService.MonitorState.PersistQuotaSuspension(resumeAt);
 
         AppLogger.Log(LogMsg.QuotaExceeded, null, resumeAt.ToString(QuotaResumeTimeFormat));
 
         // UI に停止状態を通知（IsRunning は true のままなので明示的に false を送る）
         StatusChanged?.Invoke(false);
 
-        Application.Current?.Dispatcher.InvokeAsync(() =>
-            NotificationService.ShowQuotaExceededNotification(resumeAt));
+        // 画面のスレッドへ回す処理は送り口（NotificationSender）側で行う
+        _notificationSender.ShowQuotaExceededNotification(resumeAt);
     }
 
-    public void InvokeChannelUpdated() => ChannelUpdated?.Invoke();
-    public void SendTestNotification() => NotificationService.ShowTestNotification();
+    public void SendTestNotification() => _notificationSender.ShowTestNotification();
 }

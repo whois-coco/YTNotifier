@@ -36,11 +36,23 @@ public sealed class UsageStatsStore
         set => _apiUnitCategory.Value = value;
     }
 
+    /// <summary>API使用量または Gemini 呼び出し回数が加算されたときに発生する</summary>
+    public event Action? UsageUpdated;
+
     internal UsageStatsStore(SettingsFileStore fileStore, SettingsService core)
     {
         _fileStore = fileStore;
         _core      = core;
     }
+
+    /// <summary>
+    /// 現在のローカル時刻（中核の時計から取る）。実際の時刻を直接読んでいたときと同じく、
+    /// ローカル時刻の印（DateTimeKind.Local）を付けて返す
+    /// </summary>
+    private DateTime LocalNow => DateTime.SpecifyKind(_core.TimeProvider.GetLocalNow().DateTime, DateTimeKind.Local);
+
+    /// <summary>現在の UTC 時刻（中核の時計から取る。DateTimeKind.Utc）</summary>
+    private DateTime UtcNow => _core.TimeProvider.GetUtcNow().UtcDateTime;
 
     /// <summary>API使用ユニットを加算（日付をまたいだらリセット）</summary>
     public void AddApiUnits(int units)
@@ -48,7 +60,7 @@ public sealed class UsageStatsStore
         lock (_apiUnitsLock)
         {
             var appState = _core.MonitorState.AppState;
-            var quotaKey = AppConstants.GetQuotaDayKey();
+            var quotaKey = AppConstants.GetQuotaDayKey(UtcNow);
             if (appState.TodayApiDate != quotaKey)
             {
                 // リセットする前の前日分を履歴へ残す
@@ -77,7 +89,7 @@ public sealed class UsageStatsStore
                 case Models.ApiUnitCategory.LiveStatus:   appState.TodayApiUnitsLiveStatus   += units; break;
             }
         }
-        MonitorService.Instance.NotifyQuotaUpdated();
+        UsageUpdated?.Invoke();
     }
 
     /// <summary>Geminiリクエスト数を加算（日付をまたいだらリセット）</summary>
@@ -86,7 +98,7 @@ public sealed class UsageStatsStore
         lock (_geminiRequestLock)
         {
             var appState = _core.MonitorState.AppState;
-            var quotaKey = AppConstants.GetQuotaDayKey();
+            var quotaKey = AppConstants.GetQuotaDayKey(UtcNow);
             if (appState.TodayGeminiRequestDate != quotaKey)
             {
                 appState.TodayGeminiRequests    = 0;
@@ -94,7 +106,7 @@ public sealed class UsageStatsStore
             }
             appState.TodayGeminiRequests += 1;
         }
-        MonitorService.Instance.NotifyQuotaUpdated();
+        UsageUpdated?.Invoke();
     }
 
     // ===== レポート履歴 =====
@@ -157,7 +169,7 @@ public sealed class UsageStatsStore
     /// <summary>ローカル日付の今日の活動記録を返す。なければ作る（_reportHistoryLock 内で呼ぶこと）</summary>
     private DailyActivityRecord GetOrCreateTodayActivityRecordLocked()
     {
-        var todayKey = ReportStatsHelper.ToDateKey(DateTime.Now);
+        var todayKey = ReportStatsHelper.ToDateKey(LocalNow);
         var record   = _reportHistory.Activity.FirstOrDefault(r => r.Date == todayKey);
         if (record == null)
         {
@@ -170,10 +182,10 @@ public sealed class UsageStatsStore
     /// <summary>今日から数えて ReportDays 日より前の記録を削除する（_reportHistoryLock 内で呼ぶこと）</summary>
     private void PruneReportHistoryLocked()
     {
-        var apiCutoffKey = ReportStatsHelper.ToDateKey(ReportStatsHelper.GetQuotaToday().AddDays(-AppConstants.ReportDays));
+        var apiCutoffKey = ReportStatsHelper.ToDateKey(ReportStatsHelper.GetQuotaToday(UtcNow).AddDays(-AppConstants.ReportDays));
         _reportHistory.ApiUsage.RemoveAll(r => string.CompareOrdinal(r.Date, apiCutoffKey) < 0);
 
-        var activityCutoffKey = ReportStatsHelper.ToDateKey(DateTime.Now.Date.AddDays(-AppConstants.ReportDays));
+        var activityCutoffKey = ReportStatsHelper.ToDateKey(LocalNow.Date.AddDays(-AppConstants.ReportDays));
         _reportHistory.Activity.RemoveAll(r => string.CompareOrdinal(r.Date, activityCutoffKey) < 0);
     }
 

@@ -47,6 +47,51 @@ public class YouTubeApiClient : IYouTubeApiClient
     /// <summary>外部への問い合わせを同時に走らせる本数の上限</summary>
     private const int MaxConcurrentRequests = 8;
 
+    // ----- チャンネル追加の入力の整え -----
+    /// <summary>ハンドルの先頭に置かれることがある全角の「＠」</summary>
+    private const string FullWidthAtSign = "＠";
+    /// <summary>全角「＠」の置き換え先となる半角の「@」</summary>
+    private const string HalfWidthAtSign = "@";
+    /// <summary>「http://」を省いたURLに補う先頭部分</summary>
+    private const string HttpsSchemePrefix = "https://";
+    /// <summary>「http://」を省いても URL とみなす先頭部分（大文字小文字は区別しない）</summary>
+    private const string SchemeLessYouTubePrefix       = "youtube.com/";
+    private const string SchemeLessWwwYouTubePrefix    = "www.youtube.com/";
+    private const string SchemeLessMobileYouTubePrefix = "m.youtube.com/";
+    private const string SchemeLessShortLinkPrefix     = "youtu.be/";
+
+    // ----- 動画URLからの動画の番号の取り出し -----
+    /// <summary>短縮URLのホスト名（1つ目の区切りが動画の番号）</summary>
+    private const string ShortLinkHost = "youtu.be";
+    /// <summary>通常の動画ページの区切り（問い合わせ部分の v が動画の番号）</summary>
+    private const string WatchPathSegment = "watch";
+    /// <summary>通常の動画ページで動画の番号を持つ問い合わせ部分の名前</summary>
+    private const string WatchVideoIdQueryKey = "v";
+    /// <summary>ショート動画ページの区切り（次の区切りが動画の番号）</summary>
+    private const string ShortsPathSegment = "shorts";
+    /// <summary>ライブページの区切り（次の区切りが動画の番号）</summary>
+    private const string LivePathSegment = "live";
+    /// <summary>動画の番号の固定長</summary>
+    private const int VideoIdLength = 11;
+    /// <summary>動画の番号に英数字以外で使われる文字</summary>
+    private const string VideoIdSymbolCharacters = "-_";
+    /// <summary>動画からチャンネルIDを問い合わせるときに取得する部分</summary>
+    private const string VideoChannelIdPart = "snippet";
+    /// <summary>新着確認でアップロード再生リストの項目を取得するときに取得する部分</summary>
+    private const string PlaylistItemsScanPart = "snippet,contentDetails";
+    /// <summary>チャンネルのアップロード再生リストIDを問い合わせるときに取得する部分</summary>
+    private const string ChannelUploadsPlaylistPart = "contentDetails";
+    /// <summary>チャンネルが見えるかどうかだけを確かめる（APIキーの確認・見えなくなったチャンネルの確認）ときに取得する部分</summary>
+    private const string ChannelExistenceCheckPart = "id";
+    /// <summary>チャンネル情報（名前・アイコン・登録者数など）を問い合わせるときに取得する部分</summary>
+    private const string ChannelInfoPart = "snippet,statistics";
+    /// <summary>動画の種別を一括判定するときに取得する部分</summary>
+    private const string VideoKindCheckPart = "snippet,contentDetails,liveStreamingDetails,status";
+    /// <summary>ショート専用の再生リストに動画があるかどうかを確かめるときに取得する部分</summary>
+    private const string ShortsPlaylistCheckPart = "id";
+    /// <summary>複数の ID を1回の問い合わせ（および記録）にまとめるときの区切り文字</summary>
+    private const string IdListSeparator = ",";
+
     /// <summary>問い合わせ全体で共有する同時実行数の制限。
     /// チャンネル追加ウィンドウ等がこのクラスを別途生成するため static で1つだけ持つ</summary>
     private static readonly SemaphoreSlim _requestLimiter = new(MaxConcurrentRequests, MaxConcurrentRequests);
@@ -91,12 +136,25 @@ public class YouTubeApiClient : IYouTubeApiClient
         _ => ex.Message
     };
 
+    private readonly SettingsService _settingsService;
+
     private GoogleYouTubeService? _ytService;
     private string _currentApiKey = string.Empty;
 
+    /// <summary>アプリ全体の設定サービスを使って作る（画面からの利用向け）</summary>
+    public YouTubeApiClient() : this(SettingsService.Instance)
+    {
+    }
+
+    /// <summary>使う設定サービスを指定して作る</summary>
+    internal YouTubeApiClient(SettingsService settingsService)
+    {
+        _settingsService = settingsService;
+    }
+
     private GoogleYouTubeService GetService()
     {
-        var apiKey = SettingsService.Instance.Settings.ApiKey;
+        var apiKey = _settingsService.Settings.ApiKey;
         if (_ytService == null || _currentApiKey != apiKey)
         {
             // 差し替え前の通信オブジェクトを破棄する（破棄で例外が出ても新規生成は止めない）
@@ -124,10 +182,10 @@ public class YouTubeApiClient : IYouTubeApiClient
         try
         {
             var svc = GetService();
-            var req = svc.Channels.List("contentDetails");
+            var req = svc.Channels.List(ChannelUploadsPlaylistPart);
             req.Id = channelId;
             var resp = await ThrottleAsync(() => req.ExecuteAsync());
-            SettingsService.Instance.UsageStats.AddApiUnits(1); // channels.list = 1unit
+            _settingsService.UsageStats.AddApiUnits(1); // channels.list = 1unit
             return resp.Items?.FirstOrDefault()?
                 .ContentDetails?.RelatedPlaylists?.Uploads;
         }
@@ -156,10 +214,10 @@ public class YouTubeApiClient : IYouTubeApiClient
                 ApiKey = apiKey,
                 ApplicationName = AppConstants.AppName
             });
-            var req = testService.Channels.List("id");
+            var req = testService.Channels.List(ChannelExistenceCheckPart);
             req.Id = channelId;
             await ThrottleAsync(() => req.ExecuteAsync());
-            SettingsService.Instance.UsageStats.AddApiUnits(1); // channels.list = 1unit
+            _settingsService.UsageStats.AddApiUnits(1); // channels.list = 1unit
             return ApiKeyTestResult.Valid;
         }
         catch (Google.GoogleApiException)
@@ -172,38 +230,53 @@ public class YouTubeApiClient : IYouTubeApiClient
         }
     }
 
+    /// <summary>
+    /// 入力からチャンネル情報を取得する。受け付ける入力の形：
+    /// ハンドル（@あり・なし。先頭の全角「＠」は半角として扱う）／チャンネルID（UC…）／
+    /// チャンネルURL（@ハンドル・チャンネルIDを含むもの）／動画URL（watch?v=・youtu.be・shorts・live）。
+    /// URLは「https://」を省いた youtube.com・www.youtube.com・m.youtube.com・youtu.be で始まる形も受け付ける
+    /// </summary>
     public async Task<ChannelInfo?> FetchChannelInfoAsync(string input)
     {
         var svc = GetService();
         input = input.Trim();
+        var normalizedInput = NormalizeChannelInput(input);
         try
         {
-            bool isHandle    = input.StartsWith("@");
-            bool isChannelId = input.StartsWith(ChannelIdPrefix) && input.Length == ChannelIdLength;
-            bool isUrl       = input.StartsWith("http");
+            bool isHandle    = normalizedInput.StartsWith(HalfWidthAtSign);
+            bool isChannelId = normalizedInput.StartsWith(ChannelIdPrefix) && normalizedInput.Length == ChannelIdLength;
+            bool isUrl       = BrowserLaunchHelper.IsHttpUrl(normalizedInput);
             bool isHandleName = !isHandle && !isChannelId && !isUrl; // "@" なしのハンドル名
 
             if (isHandle || isHandleName)
             {
-                var handle = isHandle ? input : "@" + input;
-                var req = svc.Channels.List("snippet,statistics");
+                var handle = isHandle ? normalizedInput : HalfWidthAtSign + normalizedInput;
+                var req = svc.Channels.List(ChannelInfoPart);
                 req.ForHandle = handle;
                 var resp = await ThrottleAsync(() => req.ExecuteAsync());
-                SettingsService.Instance.UsageStats.AddApiUnits(1); // channels.list = 1unit
+                _settingsService.UsageStats.AddApiUnits(1); // channels.list = 1unit
                 if (resp.Items?.Count > 0) return MapChannel(resp.Items[0]);
             }
             if (isChannelId)
             {
-                var req = svc.Channels.List("snippet,statistics");
-                req.Id = input;
+                var req = svc.Channels.List(ChannelInfoPart);
+                req.Id = normalizedInput;
                 var resp = await ThrottleAsync(() => req.ExecuteAsync());
-                SettingsService.Instance.UsageStats.AddApiUnits(1); // channels.list = 1unit
+                _settingsService.UsageStats.AddApiUnits(1); // channels.list = 1unit
                 if (resp.Items?.Count > 0) return MapChannel(resp.Items[0]);
             }
             if (isUrl)
             {
-                var extracted = ExtractFromUrl(input);
+                var extracted = ExtractFromUrl(normalizedInput);
                 if (extracted != null) return await FetchChannelInfoAsync(extracted);
+
+                // チャンネルを示す部分がなければ、動画URLとしてその動画のチャンネルを探す
+                var videoId = ExtractVideoIdFromUrl(normalizedInput);
+                if (videoId != null)
+                {
+                    var videoChannelId = await FetchVideoChannelIdAsync(svc, videoId);
+                    if (videoChannelId != null) return await FetchChannelInfoAsync(videoChannelId);
+                }
             }
             return null;
         }
@@ -242,24 +315,102 @@ public class YouTubeApiClient : IYouTubeApiClient
         _            => count.ToString()
     };
 
+    /// <summary>
+    /// チャンネル追加の入力を整える。先頭の全角「＠」を半角「@」に置き換え、
+    /// 「https://」を省いた YouTube のURLには先頭に「https://」を補う
+    /// </summary>
+    private static string NormalizeChannelInput(string trimmedInput)
+    {
+        var atSignNormalizedInput = trimmedInput.StartsWith(FullWidthAtSign, StringComparison.Ordinal)
+            ? HalfWidthAtSign + trimmedInput.Substring(FullWidthAtSign.Length)
+            : trimmedInput;
+
+        if (BrowserLaunchHelper.IsHttpUrl(atSignNormalizedInput)) return atSignNormalizedInput;
+
+        var isSchemeLessYouTubeUrl =
+            atSignNormalizedInput.StartsWith(SchemeLessYouTubePrefix,       StringComparison.OrdinalIgnoreCase)
+            || atSignNormalizedInput.StartsWith(SchemeLessWwwYouTubePrefix,    StringComparison.OrdinalIgnoreCase)
+            || atSignNormalizedInput.StartsWith(SchemeLessMobileYouTubePrefix, StringComparison.OrdinalIgnoreCase)
+            || atSignNormalizedInput.StartsWith(SchemeLessShortLinkPrefix,     StringComparison.OrdinalIgnoreCase);
+
+        return isSchemeLessYouTubeUrl ? HttpsSchemePrefix + atSignNormalizedInput : atSignNormalizedInput;
+    }
+
     private static string? ExtractFromUrl(string url)
     {
-        try
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+
+        foreach (var seg in uri.Segments)
         {
-            var uri = new Uri(url);
-            foreach (var seg in uri.Segments)
-            {
-                var segmentText = seg.TrimEnd('/');
-                if (segmentText.StartsWith("@")) return segmentText;
-                if (segmentText.StartsWith(ChannelIdPrefix) && segmentText.Length == ChannelIdLength) return segmentText;
-            }
+            // 日本語ハンドル等は %E3%81… の形で入っているため、元の文字に戻してから判定する
+            var segmentText = Uri.UnescapeDataString(seg).TrimEnd('/');
+            if (segmentText.StartsWith(HalfWidthAtSign)) return segmentText;
+            if (segmentText.StartsWith(ChannelIdPrefix) && segmentText.Length == ChannelIdLength) return segmentText;
         }
-        catch { }
         return null;
     }
 
+    /// <summary>
+    /// 動画URLから動画の番号を取り出す（youtu.be/{番号}・watch?v={番号}・shorts/{番号}・live/{番号}）。
+    /// 英数字・「-」・「_」の11文字でなければ null
+    /// </summary>
+    private static string? ExtractVideoIdFromUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+
+        var pathSegments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        string? candidateVideoId = null;
+
+        if (string.Equals(uri.Host, ShortLinkHost, StringComparison.OrdinalIgnoreCase))
+        {
+            candidateVideoId = pathSegments.FirstOrDefault();
+        }
+        else
+        {
+            for (var segmentIndex = 0; segmentIndex < pathSegments.Length; segmentIndex++)
+            {
+                var pathSegment = pathSegments[segmentIndex];
+                if (string.Equals(pathSegment, WatchPathSegment, StringComparison.OrdinalIgnoreCase))
+                {
+                    candidateVideoId = System.Web.HttpUtility.ParseQueryString(uri.Query)[WatchVideoIdQueryKey];
+                    break;
+                }
+                if (string.Equals(pathSegment, ShortsPathSegment, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(pathSegment, LivePathSegment, StringComparison.OrdinalIgnoreCase))
+                {
+                    var nextSegmentIndex = segmentIndex + 1;
+                    candidateVideoId = nextSegmentIndex < pathSegments.Length ? pathSegments[nextSegmentIndex] : null;
+                    break;
+                }
+            }
+        }
+
+        return IsValidVideoId(candidateVideoId) ? candidateVideoId : null;
+    }
+
+    /// <summary>動画の番号として有効な形（英数字・「-」・「_」の11文字）か</summary>
+    private static bool IsValidVideoId(string? candidateVideoId)
+    {
+        return candidateVideoId != null
+            && candidateVideoId.Length == VideoIdLength
+            && candidateVideoId.All(character => char.IsAsciiLetterOrDigit(character) || VideoIdSymbolCharacters.Contains(character));
+    }
+
+    /// <summary>
+    /// 動画の番号からその動画のチャンネルIDを問い合わせる（videos.list = 1ユニット）。
+    /// 結果が空・情報が欠けている場合は null。例外は呼び出し元の catch に任せる
+    /// </summary>
+    private async Task<string?> FetchVideoChannelIdAsync(GoogleYouTubeService svc, string videoId)
+    {
+        var videoReq = svc.Videos.List(VideoChannelIdPart);
+        videoReq.Id = videoId;
+        var videoResp = await ThrottleAsync(() => videoReq.ExecuteAsync());
+        _settingsService.UsageStats.AddApiUnits(1); // videos.list = 1unit
+        return videoResp.Items?.FirstOrDefault()?.Snippet?.ChannelId;
+    }
+
     // ===== 動画種別を一括判定 =====
-    private static async Task<Dictionary<string, (VideoKind Kind, bool IsUpcoming, bool IsCurrentlyLive, DateTime? ScheduledStartTime, DateTime? ActualStartTime, TimeSpan? Duration)>> GetVideoKindsAsync(
+    private async Task<Dictionary<string, (VideoKind Kind, bool IsUpcoming, bool IsCurrentlyLive, DateTime? ScheduledStartTime, DateTime? ActualStartTime, TimeSpan? Duration)>> GetVideoKindsAsync(
         GoogleYouTubeService svc, IEnumerable<string> ids,
         System.Collections.Concurrent.ConcurrentDictionary<string, VideoKind>? videoKindCache = null)
     {
@@ -269,10 +420,10 @@ public class YouTubeApiClient : IYouTubeApiClient
 
         try
         {
-            var req  = svc.Videos.List("snippet,contentDetails,liveStreamingDetails,status");
-            req.Id   = string.Join(",", idList);
+            var req  = svc.Videos.List(VideoKindCheckPart);
+            req.Id   = string.Join(IdListSeparator, idList);
             var resp = await ThrottleAsync(() => req.ExecuteAsync());
-            SettingsService.Instance.UsageStats.AddApiUnits(1);
+            _settingsService.UsageStats.AddApiUnits(1);
             if (resp.Items == null) return result;
 
             var tasks = resp.Items.Select(async v =>
@@ -312,15 +463,17 @@ public class YouTubeApiClient : IYouTubeApiClient
     ///
     /// フェーズ2: アーカイブ判定
     ///   liveStreamingDetails != null
-    ///     scheduledEndTime あり                              → ライブ配信アーカイブ
-    ///     scheduledEndTime なし かつ publishedAt > actualEndTime → ライブ配信アーカイブ（処理後公開）
-    ///     それ以外                                           → プレミア公開
+    ///     scheduledEndTime あり                    → ライブ配信アーカイブ
+    ///     uploadStatus == "uploaded"               → ライブ配信アーカイブ
+    ///     publishedAt > actualEndTime              → ライブ配信アーカイブ（処理後公開）
+    ///     それ以外                                 → プレミア公開
     ///
     /// フェーズ3: duration > 180秒 → 通常動画
     ///
-    /// フェーズ4: 無条件でUUプレイリストへの存在確認
+    /// フェーズ4: Short専用（UUSH）プレイリストへの存在確認
+    ///   あり → Short、なし → 通常動画。種別が確定済みの動画は問い合わせを省略する
     /// </summary>
-    private static async Task<VideoKind> ClassifyVideoAsync(
+    private async Task<VideoKind> ClassifyVideoAsync(
         Google.Apis.YouTube.v3.Data.Video video,
         GoogleYouTubeService svc,
         System.Collections.Concurrent.ConcurrentDictionary<string, VideoKind>? videoKindCache = null)
@@ -349,12 +502,12 @@ public class YouTubeApiClient : IYouTubeApiClient
             if (channelId.Length > ChannelIdPrefix.Length)
             {
                 var shortsId = ShortsPlaylistPrefix + channelId[ChannelIdPrefix.Length..];
-                var plReq    = svc.PlaylistItems.List("id");
+                var plReq    = svc.PlaylistItems.List(ShortsPlaylistCheckPart);
                 plReq.PlaylistId = shortsId;
                 plReq.MaxResults  = ShortsCheckMaxResults;
                 plReq.VideoId     = videoId;
                 var plResp = await ThrottleAsync(() => plReq.ExecuteAsync());
-                SettingsService.Instance.UsageStats.AddApiUnits(1);
+                _settingsService.UsageStats.AddApiUnits(1);
                 var resolvedKind = plResp.Items?.Count > 0 ? VideoKind.Short : VideoKind.Video;
                 if (isKindCacheable) videoKindCache![videoId] = resolvedKind;
                 return resolvedKind;
@@ -364,18 +517,18 @@ public class YouTubeApiClient : IYouTubeApiClient
         {
             if (gex.Error?.Errors?.FirstOrDefault()?.Reason == ReasonPlaylistNotFound)
             {
-                SettingsService.Instance.UsageStats.AddApiUnits(1);
+                _settingsService.UsageStats.AddApiUnits(1);
                 if (isKindCacheable) videoKindCache![videoId] = VideoKind.Video;
                 return VideoKind.Video;
             }
             AppLogger.Log(LogMsg.UushFallbackFailed, null, videoId, ClassifyApiException(gex));
-            SettingsService.Instance.UsageStats.AddApiUnits(1);
+            _settingsService.UsageStats.AddApiUnits(1);
             return VideoKind.Video;
         }
         catch (Exception ex)
         {
             AppLogger.Log(LogMsg.UushFallbackFailed, null, videoId, ClassifyNetworkException(ex));
-            SettingsService.Instance.UsageStats.AddApiUnits(1);
+            _settingsService.UsageStats.AddApiUnits(1);
             return VideoKind.Video;
         }
 
@@ -383,7 +536,7 @@ public class YouTubeApiClient : IYouTubeApiClient
     }
 
     /// <summary>
-    /// フェーズ1〜3 の同期判定（単体テスト対象）。
+    /// フェーズ1〜3 の同期判定（開発者ツールからも直接呼ばれる）。
     /// Phase4 が必要な場合は complete=false / kind=null を返す。
     /// </summary>
     public static (VideoKind? kind, bool complete) ClassifyVideoPhase123(
@@ -428,7 +581,7 @@ public class YouTubeApiClient : IYouTubeApiClient
     }
 
     /// <summary>
-    /// プレイリストアイテムと種別マップから VideoInfo リストを構築する（単体テスト対象）。
+    /// プレイリストアイテムと種別マップから VideoInfo リストを構築する。
     /// lastVideoId と一致したアイテムで走査を停止する（一致アイテム自体は含まない）。
     /// </summary>
     public static List<VideoInfo> BuildVideoInfoList(
@@ -530,15 +683,65 @@ public class YouTubeApiClient : IYouTubeApiClient
         var playlistId = !string.IsNullOrEmpty(uploadsPlaylistId)
             ? uploadsPlaylistId : UploadPlaylistPrefix + channelId[ChannelIdPrefix.Length..];
 
-        Google.Apis.YouTube.v3.Data.PlaylistItemListResponse? plResp = null;
         var svc = GetService();
+        var plResp = await FetchPlaylistItemsAsync(svc, playlistId, maxResults);
+
+        if (plResp?.Items == null || plResp.Items.Count == 0) return ChannelScanResult.CreateEmpty(playlistEmpty: true);
+
+        var items = plResp.Items
+            .Where(i => i.ContentDetails?.VideoId != null)
+            .ToList();
+
+        if (items.Count == 0) return ChannelScanResult.CreateEmpty();
+
+        var allScannedBasic = BuildBasicScannedList(items);
+
+        bool hasPending = pendingUpcomingVideoIds?.Count > 0;
+        var firstId = items[0].ContentDetails!.VideoId;
+
+        // 新着なし & pending もない → videos/pendingTransitioned/allScanned は空のまま即リターン。
+        // allScannedBasic のみ削除・非公開判定/復帰判定用に返す（追加API呼び出しなし）
+        if (firstId == lastVideoId && !hasPending)
+            return new ChannelScanResult(new List<VideoInfo>(), new List<VideoInfo>(), new List<VideoInfo>(), allScannedBasic, PlaylistEmpty: false);
+
+        var kindMap = await GetVideoKindsAsync(svc, items.Select(i => i.ContentDetails!.VideoId), videoKindCache);
+
+        // kindMap にない pending 動画を個別取得（取得件数を超える投稿で押し出された場合）
+        if (hasPending)
+            await AddMissingPendingKindsAsync(svc, pendingUpcomingVideoIds!, kindMap, videoKindCache);
+
+        // スキャン全件リスト（allScanned: kindMap が確定した全アイテム）
+        var allScanned = BuildKindResolvedScannedList(items, kindMap);
+
+        // 新着動画リスト（lastVideoId より新しいもの）
+        var videos = firstId != lastVideoId
+            ? BuildVideoInfoList(items, lastVideoId, kindMap, lastVideoPublishedAt)
+            : new List<VideoInfo>();
+
+        // pending 遷移チェック: upcoming → live/active になったものだけ返す
+        var pendingTransitioned = hasPending
+            ? BuildPendingTransitionedList(items, pendingUpcomingVideoIds!, videos, kindMap)
+            : new List<VideoInfo>();
+
+        return new ChannelScanResult(videos, pendingTransitioned, allScanned, allScannedBasic, PlaylistEmpty: false);
+    }
+
+    /// <summary>
+    /// アップロード再生リストの先頭から最大 maxResults 件を取得する（playlistItems.list = 1ユニット）。
+    /// クォータ超過は QuotaExceededException、再生リストが存在しない場合は PlaylistNotFoundException をスローする。
+    /// それ以外の失敗は記録したうえで元の例外を再スローする
+    /// </summary>
+    private async Task<Google.Apis.YouTube.v3.Data.PlaylistItemListResponse?> FetchPlaylistItemsAsync(
+        GoogleYouTubeService svc, string playlistId, int maxResults)
+    {
+        Google.Apis.YouTube.v3.Data.PlaylistItemListResponse? plResp = null;
         try
         {
-            var plReq = svc.PlaylistItems.List("snippet,contentDetails");
+            var plReq = svc.PlaylistItems.List(PlaylistItemsScanPart);
             plReq.PlaylistId = playlistId;
             plReq.MaxResults  = maxResults;
             plResp = await ThrottleAsync(() => plReq.ExecuteAsync());
-            SettingsService.Instance.UsageStats.AddApiUnits(1);
+            _settingsService.UsageStats.AddApiUnits(1);
         }
         catch (Google.GoogleApiException gex)
         {
@@ -553,44 +756,46 @@ public class YouTubeApiClient : IYouTubeApiClient
             AppLogger.Log(LogMsg.PlaylistFailed, null, playlistId, ClassifyNetworkException(ex));
             throw;
         }
+        return plResp;
+    }
 
-        if (plResp?.Items == null || plResp.Items.Count == 0) return ChannelScanResult.CreateEmpty(playlistEmpty: true);
+    /// <summary>
+    /// 追跡中の配信予定のうち kindMap にないもの（取得件数を超える投稿で押し出されたもの）の種別を個別に取得し、kindMap に加える
+    /// </summary>
+    private async Task AddMissingPendingKindsAsync(
+        GoogleYouTubeService svc,
+        IReadOnlyList<string> pendingUpcomingVideoIds,
+        Dictionary<string, (VideoKind Kind, bool IsUpcoming, bool IsCurrentlyLive, DateTime? ScheduledStartTime, DateTime? ActualStartTime, TimeSpan? Duration)> kindMap,
+        System.Collections.Concurrent.ConcurrentDictionary<string, VideoKind>? videoKindCache)
+    {
+        var missing = pendingUpcomingVideoIds.Where(p => !kindMap.ContainsKey(p)).ToList();
+        if (missing.Count > 0)
+            foreach (var (kindVideoId, kindInfo) in await GetVideoKindsAsync(svc, missing, videoKindCache))
+                kindMap[kindVideoId] = kindInfo;
+    }
 
-        var items = plResp.Items
-            .Where(i => i.ContentDetails?.VideoId != null)
-            .ToList();
-
-        if (items.Count == 0) return ChannelScanResult.CreateEmpty();
-
-        var allScannedBasic = items.Select(i => new VideoInfo
+    /// <summary>
+    /// 取得した全アイテムを、種別を問い合わせずに基本情報（ID・タイトル・サムネイル・投稿日時）だけで並べる。
+    /// 削除・非公開判定と復帰判定に使う
+    /// </summary>
+    private static List<VideoInfo> BuildBasicScannedList(
+        IEnumerable<Google.Apis.YouTube.v3.Data.PlaylistItem> items)
+    {
+        return items.Select(i => new VideoInfo
         {
             VideoId      = i.ContentDetails!.VideoId!,
             Title        = i.Snippet?.Title ?? string.Empty,
             ThumbnailUrl = i.Snippet?.Thumbnails?.Medium?.Url ?? i.Snippet?.Thumbnails?.Default__?.Url,
             PublishedAt  = i.Snippet?.PublishedAtDateTimeOffset?.DateTime
         }).ToList();
+    }
 
-        bool hasPending = pendingUpcomingVideoIds?.Count > 0;
-        var firstId = items[0].ContentDetails!.VideoId;
-
-        // 新着なし & pending もない → videos/pendingTransitioned/allScanned は空のまま即リターン。
-        // allScannedBasic のみ削除・非公開判定/復帰判定用に返す（追加API呼び出しなし）
-        if (firstId == lastVideoId && !hasPending)
-            return new ChannelScanResult(new List<VideoInfo>(), new List<VideoInfo>(), new List<VideoInfo>(), allScannedBasic, PlaylistEmpty: false);
-
-        var kindMap = await GetVideoKindsAsync(svc, items.Select(i => i.ContentDetails!.VideoId), videoKindCache);
-
-        // kindMap にない pending 動画を個別取得（10件超の投稿で押し出された場合）
-        if (hasPending)
-        {
-            var missing = pendingUpcomingVideoIds!.Where(p => !kindMap.ContainsKey(p)).ToList();
-            if (missing.Count > 0)
-                foreach (var (kindVideoId, kindInfo) in await GetVideoKindsAsync(svc, missing, videoKindCache))
-                    kindMap[kindVideoId] = kindInfo;
-        }
-
-        // スキャン全件リスト（allScanned: kindMap が確定した全アイテム）
-        var allScanned = items
+    /// <summary>取得した全アイテムのうち、種別が確定したもの（kindMap にあるもの）を種別情報付きで並べる</summary>
+    private static List<VideoInfo> BuildKindResolvedScannedList(
+        IEnumerable<Google.Apis.YouTube.v3.Data.PlaylistItem> items,
+        IReadOnlyDictionary<string, (VideoKind Kind, bool IsUpcoming, bool IsCurrentlyLive, DateTime? ScheduledStartTime, DateTime? ActualStartTime, TimeSpan? Duration)> kindMap)
+    {
+        return items
             .Where(i => kindMap.ContainsKey(i.ContentDetails!.VideoId!))
             .Select(i =>
             {
@@ -611,39 +816,41 @@ public class YouTubeApiClient : IYouTubeApiClient
                 };
             })
             .ToList();
+    }
 
-        // 新着動画リスト（lastVideoId より新しいもの）
-        var videos = firstId != lastVideoId
-            ? BuildVideoInfoList(items, lastVideoId, kindMap, lastVideoPublishedAt)
-            : new List<VideoInfo>();
-
-        // pending 遷移チェック: upcoming → live/active になったものだけ返す
+    /// <summary>
+    /// pending 遷移チェック: 追跡中の配信予定のうち upcoming → live/active になったものだけを返す。
+    /// 新着に含まれているものは除く
+    /// </summary>
+    private static List<VideoInfo> BuildPendingTransitionedList(
+        IReadOnlyList<Google.Apis.YouTube.v3.Data.PlaylistItem> items,
+        IReadOnlyList<string> pendingUpcomingVideoIds,
+        IReadOnlyList<VideoInfo> videos,
+        IReadOnlyDictionary<string, (VideoKind Kind, bool IsUpcoming, bool IsCurrentlyLive, DateTime? ScheduledStartTime, DateTime? ActualStartTime, TimeSpan? Duration)> kindMap)
+    {
         var pendingTransitioned = new List<VideoInfo>();
-        if (hasPending)
+        var itemMap = items.ToDictionary(i => i.ContentDetails!.VideoId!, i => i);
+        foreach (var pendingId in pendingUpcomingVideoIds)
         {
-            var itemMap = items.ToDictionary(i => i.ContentDetails!.VideoId!, i => i);
-            foreach (var pendingId in pendingUpcomingVideoIds!)
+            if (videos.Any(v => v.VideoId == pendingId)) continue; // 新着に含まれている
+            if (!kindMap.TryGetValue(pendingId, out var kindEntry) || kindEntry.IsUpcoming) continue;
+            // 取得範囲外（itemMap にない）の場合も捨てない。タイトルは空・サムネイルは null とし、呼び出し側で追跡リストから補う
+            itemMap.TryGetValue(pendingId, out var pendingItem);
+            var thumb = pendingItem?.Snippet?.Thumbnails?.Medium?.Url ?? pendingItem?.Snippet?.Thumbnails?.Default__?.Url;
+            pendingTransitioned.Add(new VideoInfo
             {
-                if (videos.Any(v => v.VideoId == pendingId)) continue; // 新着に含まれている
-                if (!kindMap.TryGetValue(pendingId, out var kindEntry) || kindEntry.IsUpcoming) continue;
-                if (!itemMap.TryGetValue(pendingId, out var pendingItem)) continue; // 取得範囲外
-                var thumb = pendingItem.Snippet?.Thumbnails?.Medium?.Url ?? pendingItem.Snippet?.Thumbnails?.Default__?.Url;
-                pendingTransitioned.Add(new VideoInfo
-                {
-                    VideoId            = pendingId,
-                    Title              = pendingItem.Snippet?.Title ?? string.Empty,
-                    ThumbnailUrl       = thumb,
-                    Kind               = kindEntry.Kind,
-                    IsUpcoming         = false,
-                    IsCurrentlyLive    = kindEntry.IsCurrentlyLive,
-                    ScheduledStartTime = kindEntry.ScheduledStartTime,
-                    ActualStartTime    = kindEntry.ActualStartTime,
-                    Duration           = kindEntry.Duration
-                });
-            }
+                VideoId            = pendingId,
+                Title              = pendingItem?.Snippet?.Title ?? string.Empty,
+                ThumbnailUrl       = thumb,
+                Kind               = kindEntry.Kind,
+                IsUpcoming         = false,
+                IsCurrentlyLive    = kindEntry.IsCurrentlyLive,
+                ScheduledStartTime = kindEntry.ScheduledStartTime,
+                ActualStartTime    = kindEntry.ActualStartTime,
+                Duration           = kindEntry.Duration
+            });
         }
-
-        return new ChannelScanResult(videos, pendingTransitioned, allScanned, allScannedBasic, PlaylistEmpty: false);
+        return pendingTransitioned;
     }
 
     // ===== チャンネルBAN／自主削除判定 =====
@@ -661,10 +868,10 @@ public class YouTubeApiClient : IYouTubeApiClient
             try
             {
                 var svc = GetService();
-                var req = svc.Channels.List("id");
-                req.Id = string.Join(",", chunk);
+                var req = svc.Channels.List(ChannelExistenceCheckPart);
+                req.Id = string.Join(IdListSeparator, chunk);
                 var resp = await ThrottleAsync(() => req.ExecuteAsync());
-                SettingsService.Instance.UsageStats.AddApiUnits(1); // channels.list = 1unit（複数ID一括指定でも1ユニット）
+                _settingsService.UsageStats.AddApiUnits(1); // channels.list = 1unit（複数ID一括指定でも1ユニット）
 
                 var aliveIds = new HashSet<string>(resp.Items?.Select(i => i.Id) ?? Enumerable.Empty<string>());
                 foreach (var id in chunk)
@@ -676,11 +883,11 @@ public class YouTubeApiClient : IYouTubeApiClient
                 var reason = gex.Error?.Errors?.FirstOrDefault()?.Reason ?? "";
                 if (reason is "keyInvalid" or "forbidden" || (int)gex.HttpStatusCode == 403)
                     continue;
-                AppLogger.Log(LogMsg.ChannelBanCheckFailed, null, string.Join(",", chunk), ClassifyApiException(gex));
+                AppLogger.Log(LogMsg.ChannelBanCheckFailed, null, string.Join(IdListSeparator, chunk), ClassifyApiException(gex));
             }
             catch (Exception ex)
             {
-                AppLogger.Log(LogMsg.ChannelBanCheckFailed, null, string.Join(",", chunk), ClassifyNetworkException(ex));
+                AppLogger.Log(LogMsg.ChannelBanCheckFailed, null, string.Join(IdListSeparator, chunk), ClassifyNetworkException(ex));
             }
         }
         return result;

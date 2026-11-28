@@ -187,6 +187,10 @@ public class ChannelState
     [JsonProperty("latestThumbnailUrl")]
     public string?    LatestThumbnailUrl { get; set; }
 
+    /// <summary>最新動画（LatestVideoId）の投稿日時。取得範囲外へ押し出されたのか削除されたのかの判定に使う</summary>
+    [JsonProperty("latestPublishedAt")]
+    public DateTime? LatestPublishedAt { get; set; }
+
     private List<RecentUploadEntry> _recentUploads = new();
     /// <summary>チャンネルの最新投稿スナップショット（右クリック一覧表示用）。
     /// state.json には出さず、別ファイル（recent_uploads.json.gz）で管理する</summary>

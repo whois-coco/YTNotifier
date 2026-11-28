@@ -5,7 +5,7 @@ namespace YTNotifier.Services;
 // 部分クラス: 巡回1件の処理（取得・結果の反映・カーソル更新）
 public partial class MonitorService
 {
-    private const int GracePeriodIntervalSeconds = 30;
+    internal const int GracePeriodIntervalSeconds = 30;
 
     /// <summary>pending ライブ/プレミアエントリの破棄閾値（日数）。ScheduledAt がこの日数以上前のエントリは起動時に削除する</summary>
     private const int StalePendingEntryDays = 14;
@@ -15,7 +15,7 @@ public partial class MonitorService
         bool quotaExceeded = false;
         try
         {
-            channel.State.LastCheckedAt = DateTime.Now;
+            channel.State.LastCheckedAt = LocalNow;
 
             // このチェックで消費する API ユニットの計上カテゴリ（既定＝通常巡回）。
             // PrepareChannelAsync 内の初回 Channels.list はこの時点の値（Normal）で計上される。
@@ -44,46 +44,10 @@ public partial class MonitorService
                 if (trackedUnitCategory.HasValue)
                     UsageStatsStore.CurrentApiUnitCategory = trackedUnitCategory.Value;
 
-                scanResult = await _youtubeClient.CheckLatestVideosAsync(
-                    channel.ChannelId, channel.State.LastCheckedVideoId,
-                    channel.State.UploadsPlaylistId, trackedVideoIds,
-                    lastVideoPublishedAt: channel.State.LastCheckedVideoPublishedAt,
-                    videoKindCache: channel.State.VideoKindCache);
+                scanResult = await FetchLatestVideosAsync(channel, trackedVideoIds);
             }
 
-            UpdateRecentUploadsSnapshot(channel, scanResult);
-
-            PruneVideoKindCache(channel, scanResult, trackedVideoIds);
-
-            DetectLatestVideoChanges(channel, scanResult);
-
-            DetectNoVideosChange(channel, scanResult);
-
-            if (scanResult.Videos.Count == 0 && scanResult.PendingTransitioned.Count == 0)
-            {
-                CompleteNoNewVideoCheck(channel, scanResult);
-                return;
-            }
-
-            if (RebuildActiveVideoLists(channel, scanResult.AllScanned))
-                ChannelUpdated?.Invoke();
-
-            UpdateLatestVideoInfo(channel, scanResult.Videos);
-
-            var newCandidates = BuildNewVideoNotifyCandidates(channel, scanResult.Videos);
-
-            AdvanceCursorByNewVideos(channel, scanResult.Videos);
-
-            var (pendingNotifyLive, pendingNotifyPremiere, confirmedTransitions) =
-                BuildPendingTransitionCandidates(channel, scanResult.PendingTransitioned, newCandidates);
-
-            AdvanceCursorByConfirmedTransitions(channel, confirmedTransitions, scanResult.Videos, scanResult.AllScanned);
-
-            // 通知送信（await）の前に、進めた巡回カーソルを未保存として印す。
-            // 通知送信中に30秒周期の保存が走っても、進んだカーソルが保存されるようにする（終了時の再通知を防ぐ）。
-            SettingsService.Instance.Channels.UpdateChannelSilent(channel);
-
-            await SendNotificationsAsync(channel, newCandidates, pendingNotifyLive, pendingNotifyPremiere);
+            await ApplyScanResultAsync(channel, scanResult, trackedVideoIds);
         }
         catch (QuotaExceededException)
         {
@@ -92,19 +56,8 @@ public partial class MonitorService
         }
         catch (PlaylistNotFoundException ex)
         {
-            try
-            {
-                if (!await ConfirmChannelBannedAsync(channel))
-                {
-                    AppLogger.Log(LogMsg.CheckFailed, channel.ChannelName, ex.Message);
-                    NetworkCheckRequested?.Invoke();
-                }
-            }
-            catch (QuotaExceededException)
-            {
-                HandleQuotaExceeded();
+            if (await HandlePlaylistNotFoundAsync(channel, ex))
                 quotaExceeded = true;
-            }
         }
         catch (Exception ex)
         {
@@ -113,19 +66,104 @@ public partial class MonitorService
         }
         finally
         {
-            bool hadGrace = TickGracePeriods(channel);
-            DateTime? suspended;
-            lock (_quotaLock) suspended = _quotaSuspendedUntil;
-            // クォータ超過後にリセット時刻到達で _quotaSuspendedUntil が別スレッドにクリアされた場合も
-            // 次回リセット時刻まで待機させる（直前のリセット時刻はすでに過ぎているので +1日分を取得）
-            if (quotaExceeded && !suspended.HasValue)
-                suspended = QuotaResetTimeHelper.GetNextQuotaResetTime();
-            RevertExpiredPendingEntries(channel, channel.State.LastCheckedAt);
-            channel.State.NextCheckAt = suspended
-                ?? (hadGrace ? channel.State.LastCheckedAt.AddSeconds(GracePeriodIntervalSeconds) : CalcNextCheckAt(channel, channel.State.LastCheckedAt));
-            // どの経路（正常・早期終了・例外）でも、最後の更新（次回チェック時刻）の後に未保存として印す。
-            SettingsService.Instance.Channels.UpdateChannelSilent(channel);
+            ScheduleNextCheckAfterCheck(channel, quotaExceeded);
         }
+    }
+
+    /// <summary>
+    /// チャンネルの巡回カーソル以降の新着と、追跡中の動画の状態を YouTube から取得する。
+    /// API 使用量の計上カテゴリは呼び出し元（CheckChannelAsync 本体）で代入済みの値がそのまま使われる
+    /// </summary>
+    private Task<ChannelScanResult> FetchLatestVideosAsync(ChannelInfo channel, IReadOnlyList<string> trackedVideoIds)
+    {
+        return _youtubeClient.CheckLatestVideosAsync(
+            channel.ChannelId, channel.State.LastCheckedVideoId,
+            channel.State.UploadsPlaylistId, trackedVideoIds,
+            lastVideoPublishedAt: channel.State.LastCheckedVideoPublishedAt,
+            videoKindCache: channel.State.VideoKindCache);
+    }
+
+    /// <summary>
+    /// 取得結果をチャンネルへ反映する（最新動画・追跡リスト・巡回カーソルの更新と通知送信）。
+    /// 新着も配信状態の変化もなければ、確認完了の扱いだけ行って戻る。
+    /// 例外はここでは受け止めず、呼び出し元（CheckChannelAsync）の受け皿へ渡す
+    /// </summary>
+    private async Task ApplyScanResultAsync(ChannelInfo channel, ChannelScanResult scanResult, IReadOnlyList<string> trackedVideoIds)
+    {
+        UpdateRecentUploadsSnapshot(channel, scanResult);
+
+        PruneVideoKindCache(channel, scanResult, trackedVideoIds);
+
+        DetectLatestVideoChanges(channel, scanResult);
+
+        DetectNoVideosChange(channel, scanResult);
+
+        if (scanResult.Videos.Count == 0 && scanResult.PendingTransitioned.Count == 0)
+        {
+            CompleteNoNewVideoCheck(channel, scanResult);
+            return;
+        }
+
+        if (RebuildActiveVideoLists(channel, scanResult.AllScanned))
+            ChannelUpdated?.Invoke();
+
+        UpdateLatestVideoInfo(channel, scanResult.Videos);
+
+        var newCandidates = BuildNewVideoNotifyCandidates(channel, scanResult.Videos);
+
+        AdvanceCursorByNewVideos(channel, scanResult.Videos);
+
+        var (pendingNotifyLive, pendingNotifyPremiere, confirmedTransitions) =
+            BuildPendingTransitionCandidates(channel, scanResult.PendingTransitioned, newCandidates);
+
+        AdvanceCursorByConfirmedTransitions(channel, confirmedTransitions, scanResult.Videos, scanResult.AllScanned);
+
+        // 通知送信（await）の前に、進めた巡回カーソルを未保存として印す。
+        // 通知送信中に30秒周期の保存が走っても、進んだカーソルが保存されるようにする（終了時の再通知を防ぐ）。
+        _settingsService.Channels.UpdateChannelSilent(channel);
+
+        await SendNotificationsAsync(channel, newCandidates, pendingNotifyLive, pendingNotifyPremiere);
+    }
+
+    /// <summary>
+    /// 再生リストが見つからなかったときの処理。BAN／自主削除かを確かめ、そうでなければ確認失敗として記録して通信確認を求める。
+    /// 確認中にクォータ超過になった場合はクォータ超過の処理を行い、true を返す
+    /// </summary>
+    private async Task<bool> HandlePlaylistNotFoundAsync(ChannelInfo channel, PlaylistNotFoundException ex)
+    {
+        try
+        {
+            if (!await ConfirmChannelBannedAsync(channel))
+            {
+                AppLogger.Log(LogMsg.CheckFailed, channel.ChannelName, ex.Message);
+                NetworkCheckRequested?.Invoke();
+            }
+        }
+        catch (QuotaExceededException)
+        {
+            HandleQuotaExceeded();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 1件のチェックの最後（正常・早期終了・例外のどの経路でも）に、次回チェック時刻を決めて未保存として印す。
+    /// CheckChannelAsync の finally から呼ぶ
+    /// </summary>
+    private void ScheduleNextCheckAfterCheck(ChannelInfo channel, bool quotaExceeded)
+    {
+        bool hadGrace = TickGracePeriods(channel);
+        DateTime? suspended;
+        lock (_quotaLock) suspended = _quotaSuspendedUntil;
+        // クォータ超過後にリセット時刻到達で _quotaSuspendedUntil が別スレッドにクリアされた場合も
+        // 次回リセット時刻まで待機させる（直前のリセット時刻はすでに過ぎているので +1日分を取得）
+        if (quotaExceeded && !suspended.HasValue)
+            suspended = QuotaResetTimeHelper.GetNextQuotaResetTime(UtcNow);
+        channel.State.NextCheckAt = suspended
+            ?? (hadGrace ? channel.State.LastCheckedAt.AddSeconds(GracePeriodIntervalSeconds) : CalcNextCheckAt(channel, channel.State.LastCheckedAt));
+        // どの経路（正常・早期終了・例外）でも、最後の更新（次回チェック時刻）の後に未保存として印す。
+        _settingsService.Channels.UpdateChannelSilent(channel);
     }
 
     /// <summary>
@@ -228,7 +266,24 @@ public partial class MonitorService
         if (!string.IsNullOrEmpty(channel.State.LatestVideoId) && scanResult.AllScannedBasic.Count > 0)
         {
             var scannedEntry = scanResult.AllScannedBasic.FirstOrDefault(v => v.VideoId == channel.State.LatestVideoId);
-            if (!channel.State.LatestVideoDeleted && scannedEntry == null)
+
+            // 取得一覧の最も古い動画より最新動画の投稿日時が前なら、取得範囲の外へ押し出されただけとみなし削除扱いにしない
+            // （投稿日時が不明な旧保存データは現行どおりの判定を行う）
+            var latestPublishedAt = channel.State.LatestPublishedAt;
+            var oldestScannedPublishedAt = scanResult.AllScannedBasic
+                .Where(v => v.PublishedAt.HasValue)
+                .Select(v => v.PublishedAt)
+                .Min();
+            var isPushedOutOfRange = scannedEntry == null
+                && latestPublishedAt.HasValue
+                && oldestScannedPublishedAt.HasValue
+                && oldestScannedPublishedAt.Value > latestPublishedAt.Value;
+
+            if (isPushedOutOfRange)
+            {
+                // 押し出されただけのため何もしない
+            }
+            else if (!channel.State.LatestVideoDeleted && scannedEntry == null)
             {
                 channel.State.LatestVideoDeleted = true;
                 ChannelUpdated?.Invoke();
@@ -353,6 +408,7 @@ public partial class MonitorService
             channel.State.LatestVideoId  = latestFound.VideoId;
             channel.State.LatestDuration = latestFound.Duration;
             channel.State.LatestThumbnailUrl = latestFound.ThumbnailUrl;
+            channel.State.LatestPublishedAt  = latestFound.PublishedAt;
             channel.State.LatestVideoDeleted = false;
         }
     }
@@ -381,6 +437,7 @@ public partial class MonitorService
         // 配信中のライブ/プレミア自身は毎回 pendingTransitioned に含まれ続けるが wasLive/wasPremiere が
         // 既に false（PendingLives/PendingPremieres から削除済み）のため confirmedTransitions には含まれず、
         // カーソルを巻き戻さない（007修正）
+        // 遷移動画が現在の既読位置より古い場合も書き換えない（巻き戻すと既読分を再処理し、余分なAPIを消費するため）
         var transitionedIds = confirmedTransitions
             .Where(v => !videos.Any(x => x.VideoId == v.VideoId) && v.VideoId != channel.State.LastCheckedVideoId)
             .Select(v => v.VideoId)
@@ -388,12 +445,29 @@ public partial class MonitorService
         if (transitionedIds.Count > 0)
         {
             var best = allScanned.FirstOrDefault(s => transitionedIds.Contains(s.VideoId));
-            if (best != null)
+            if (best != null && IsNewerThanCursor(channel, best, allScanned))
             {
                 channel.State.LastCheckedVideoId = best.VideoId;
                 channel.State.LastCheckedVideoPublishedAt = best.PublishedAt;
             }
         }
+    }
+
+    /// <summary>
+    /// 候補の動画が現在の既読位置より新しいかを判定する。
+    /// 既読位置の動画が取得一覧にあれば一覧の並び順（先頭ほど新しい）で、なければ投稿日時で比べる。
+    /// 投稿日時がどちらか不明な場合は新しいとみなさない。
+    /// </summary>
+    private static bool IsNewerThanCursor(ChannelInfo channel, VideoInfo candidate, List<VideoInfo> allScanned)
+    {
+        var cursorIndex = allScanned.FindIndex(s => s.VideoId == channel.State.LastCheckedVideoId);
+        if (cursorIndex >= 0)
+            return allScanned.IndexOf(candidate) < cursorIndex;
+
+        var cursorPublishedAt = channel.State.LastCheckedVideoPublishedAt;
+        return candidate.PublishedAt.HasValue
+            && cursorPublishedAt.HasValue
+            && candidate.PublishedAt.Value > cursorPublishedAt.Value;
     }
 
     /// <summary>
@@ -409,7 +483,7 @@ public partial class MonitorService
         }
 
         // 旧スカラーフィールド → PendingLives/Premieres マイグレーション（初回のみ）
-        var staleCutoff = DateTime.Now.AddDays(-StalePendingEntryDays);
+        var staleCutoff = LocalNow.AddDays(-StalePendingEntryDays);
         lock (_pendingListLock)
         {
             channel.State.PendingLives.RemoveAll(p => !p.ScheduledAt.HasValue || p.ScheduledAt.Value < staleCutoff);
@@ -446,14 +520,14 @@ public partial class MonitorService
     /// 開始予定時刻を過ぎた pending エントリの猶予期間を起動する。
     /// API 呼び出し前に実行することで、LastCheckedVideoId に吸収済みのエントリにも機能する。
     /// </summary>
-    private static void ActivateGracePeriods(ChannelInfo channel)
+    private void ActivateGracePeriods(ChannelInfo channel)
     {
         lock (_pendingListLock)
         {
             foreach (var entry in channel.State.PendingLives.Concat(channel.State.PendingPremieres))
             {
                 if (entry.ScheduledAt.HasValue
-                    && entry.ScheduledAt.Value <= DateTime.Now
+                    && entry.ScheduledAt.Value <= LocalNow
                     && entry.GraceRemaining == 0)
                 {
                     entry.GraceRemaining = GracePeriodAttempts;

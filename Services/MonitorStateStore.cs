@@ -15,6 +15,25 @@ public sealed class MonitorStateStore
 
     public AppState AppState { get; private set; } = new();
 
+    // PendingLives/PendingPremieres/ActiveLives/ActivePremieres の構造変更（Add/Remove/Clear系）と、
+    // 監視スレッド外（スケジューラー・UI・状態保存）からの列挙・参照を直列化するロック。
+    // 注意: このロックを保持したまま SettingsService のロックを取るメソッド（Save系/UpdateChannel系）を呼ばないこと
+    internal static readonly object PendingListLock = new();
+
+    // ===== 他クラスからロックを保持したまま処理を実行するための入口 =====
+
+    /// <summary>待機リスト用ロックを保持したまま処理を実行し、その結果を返す</summary>
+    internal static TResult RunUnderPendingListLock<TResult>(Func<TResult> action)
+    {
+        lock (PendingListLock) return action();
+    }
+
+    /// <summary>待機リスト用ロックを保持したまま処理を実行する</summary>
+    internal static void RunUnderPendingListLock(Action action)
+    {
+        lock (PendingListLock) action();
+    }
+
     internal MonitorStateStore(SettingsFileStore fileStore, SettingsService core)
     {
         _fileStore = fileStore;
@@ -27,7 +46,6 @@ public sealed class MonitorStateStore
     {
         if (!File.Exists(_fileStore.StatePath))
         {
-            _core.Channels.CleanupExpiredGraceEntriesLocked();
             SaveStateInternal();
             return;
         }
@@ -56,7 +74,6 @@ public sealed class MonitorStateStore
             if (AppState.Channels.TryGetValue(ch.ChannelId, out var state))
                 ch.State = state;
         }
-        _core.Channels.CleanupExpiredGraceEntriesLocked();
     }
 
     // ===== 書き出し =====
@@ -139,7 +156,7 @@ public sealed class MonitorStateStore
             // 書き出し中に他スレッドが待機リストを書き換えて例外になるのを防ぐため、
             // 待機リスト用ロックを保持したまま文字列化まで行う（ロック順序：チャンネル一覧 → 待機リスト用）。
             var json = _core.Channels.ReadChannelsLocked(channels =>
-                MonitorService.RunUnderPendingListLock(() =>
+                RunUnderPendingListLock(() =>
                 {
                     foreach (var ch in channels)
                         AppState.Channels[ch.ChannelId] = ch.State;

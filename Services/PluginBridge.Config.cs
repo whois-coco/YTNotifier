@@ -99,10 +99,10 @@ public partial class PluginBridge
             .ToList();
     }
 
-    private static string PluginConfigPath =>
-        Path.Combine(SettingsService.Instance.ConfDir, PluginConfigFileName);
+    private string PluginConfigPath =>
+        Path.Combine(_settingsService.ConfDir, PluginConfigFileName);
 
-    private static PluginConfig LoadPluginConfig()
+    private PluginConfig LoadPluginConfig()
     {
         try
         {
@@ -133,7 +133,7 @@ public partial class PluginBridge
     /// <c>conf\plugins.json</c> を検出したら、有効・無効の記録だけを引き継いだ新形式で上書き保存する。
     /// 新形式として読める場合・ファイルが無い場合は何もしない。
     /// </summary>
-    private static void MigrateLegacyPluginConfigIfNeeded()
+    private void MigrateLegacyPluginConfigIfNeeded()
     {
         var path = PluginConfigPath;
         if (!File.Exists(path)) return;
@@ -164,7 +164,7 @@ public partial class PluginBridge
         catch { /* 移行に失敗しても起動は継続する */ }
     }
 
-    private static void SavePluginConfig(PluginConfig config)
+    private void SavePluginConfig(PluginConfig config)
     {
         try
         {

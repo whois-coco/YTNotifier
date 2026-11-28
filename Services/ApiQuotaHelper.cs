@@ -8,13 +8,13 @@ namespace YTNotifier.Services;
 /// 無料枠: 10,000 ユニット/日
 /// チェック1回あたりのコスト:
 ///   playlistItems.list = 1ユニット（毎回）
-///   videos.list        = 1ユニット（新着検知時のみ）
-///   playlistItems.list（UUSH Short判定） = 1ユニット（新着検知した動画のうち
-///                                          再生時間180秒以下のときのみ）
+///   videos.list        = 1ユニット（新着検知時、および待機中・配信中の動画があるチャンネルのチェックごと）
+///   playlistItems.list（UUSH Short判定） = 1ユニット（再生時間180秒以下で、種別が確定していない動画のみ）
 /// 1チャンネルが1日に「新着検知」を起こす回数には想定上限があり、その値が
 /// DailyUploadLimitPerChannel である。最大値見積もりのため、
 /// 新着検知した動画はすべてUUSH判定（+1ユニット）が発生すると仮定する。よって
 ///   1チャンネルの1日の推定消費量 = チェック回数 + 2 * min(チェック回数, DailyUploadLimitPerChannel)
+/// 待機中・配信中の動画による追加の取得は見積もりに含めない。
 /// </summary>
 public static class ApiQuotaHelper
 {
@@ -24,9 +24,6 @@ public static class ApiQuotaHelper
     public const int    QuotaWarnHighThresholdPct   = 90;     // この%以上で高警告色
     public const int    QuotaWarnLowThresholdPct    = 85;     // この%以上で低警告色
     public const int    MinutesPerDay               = 1_440;
-
-    /// <summary>1週間の日数。曜日ビットマスクの集計と、週あたり回数から1日あたりへの平均化に使う</summary>
-    private const int DaysPerWeek = 7;
 
     /// <summary>新着1件を検知したときに追加で消費するユニット数
     /// （videos.list + UUSH プレイリスト照会の2回分）</summary>
@@ -53,14 +50,14 @@ public static class ApiQuotaHelper
         var channelList = channels.ToList();
         if (channelList.Count == 0) return (true, intervalMinutes);
 
-        var daily = EstimateDailyUnitsForChannels(intervalMinutes, channelList);
+        var daily = EstimateTotalDailyUnits(intervalMinutes, channelList);
         if (daily <= DailyLimit) return (true, intervalMinutes);
 
         // 推奨間隔を候補から探す（小さい順に試して収まる最小値を返す）
         var candidates = CheckIntervalCandidates;
         foreach (var candidate in candidates)
         {
-            if (EstimateDailyUnitsForChannels(candidate, channelList) <= DailyLimit)
+            if (EstimateTotalDailyUnits(candidate, channelList) <= DailyLimit)
                 return (false, candidate);
         }
         return (false, FallbackIntervalMinutes);
@@ -68,8 +65,7 @@ public static class ApiQuotaHelper
 
     /// <summary>
     /// 1チャンネル分の1日推定消費ユニット数を、監視モード別パラメータから計算する。
-    /// 全チャンネル合算（EstimateDailyUnitsForChannels）と上級設定のプレビューで
-    /// 同じ計算式を共有するための単一ソース。
+    /// 全チャンネル合算（EstimateDailyUnitsForChannels）で、スロットを使わないチャンネルの計算に使う。
     /// </summary>
     public static int EstimateDailyUnitsForMode(
         YTNotifier.Models.MonitorMode mode,
@@ -145,8 +141,8 @@ public static class ApiQuotaHelper
             foreach (var slot in enabledSlots.Where(s => s.SlotMode == YTNotifier.Models.MonitorMode.Focus))
             {
                 var interval   = ToIntervalMinutes(slot.IntervalMinutes);
-                int activeDays = slot.Days == 0 ? DaysPerWeek : CountBits(slot.Days);
-                totalChecks += (slot.WindowMinutes / interval) * activeDays / (double)DaysPerWeek;
+                int activeDays = slot.Days == AppConstants.LegacyAllDaysValue ? AppConstants.DaysPerWeek : CountBits(slot.Days);
+                totalChecks += (slot.WindowMinutes / interval) * activeDays / (double)AppConstants.DaysPerWeek;
             }
         }
         else
@@ -160,10 +156,10 @@ public static class ApiQuotaHelper
                 var focusInterval = ToIntervalMinutes(slot.IntervalMinutes);
                 if (focusInterval >= baseInterval) continue;
 
-                int activeDays        = slot.Days == 0 ? DaysPerWeek : CountBits(slot.Days);
+                int activeDays        = slot.Days == AppConstants.LegacyAllDaysValue ? AppConstants.DaysPerWeek : CountBits(slot.Days);
                 var additionalChecks  = slot.WindowMinutes / (double)focusInterval
                                        - slot.WindowMinutes / (double)baseInterval;
-                totalChecks += additionalChecks * activeDays / (double)DaysPerWeek;
+                totalChecks += additionalChecks * activeDays / (double)AppConstants.DaysPerWeek;
             }
         }
 
@@ -173,12 +169,12 @@ public static class ApiQuotaHelper
 
     /// <summary>IntervalMinutes == 0 は30秒（0.5分）を意味する</summary>
     private static double ToIntervalMinutes(int intervalMinutes)
-        => intervalMinutes == 0 ? FocusSlotFastIntervalMinutes : Math.Max(1, intervalMinutes);
+        => intervalMinutes == AppConstants.FocusSlotThirtySecondIntervalMinutes ? FocusSlotFastIntervalMinutes : Math.Max(1, intervalMinutes);
 
     private static int CountBits(int bitMask)
     {
         int bitCount = 0;
-        for (int bitIndex = 0; bitIndex < DaysPerWeek; bitIndex++) if ((bitMask & (1 << bitIndex)) != 0) bitCount++;
+        for (int bitIndex = 0; bitIndex < AppConstants.DaysPerWeek; bitIndex++) if ((bitMask & (1 << bitIndex)) != 0) bitCount++;
         return bitCount;
     }
 
@@ -206,7 +202,7 @@ public static class ApiQuotaHelper
 
     /// <summary>
     /// スロット一覧の推定ユニット数をモード別（通常・低頻度・時間指定）に集計して返す。
-    /// 設定画面（全チャンネル集計）とチャンネル詳細画面（編集中スロットのプレビュー）で
+    /// 全チャンネル集計（EstimateDailyUnitsByMode）とチャンネル詳細画面（編集中スロットのプレビュー）で
     /// 同じ計算式を共有するための単一ソース。
     /// </summary>
     public static (int normal, int lowFreq, int focus) EstimateDailyUnitsByModeForSlots(
@@ -237,8 +233,8 @@ public static class ApiQuotaHelper
 
                 case YTNotifier.Models.MonitorMode.Focus:
                     var focusIntervalMinutes = ToIntervalMinutes(slot.IntervalMinutes);
-                    int activeDays           = slot.Days == 0 ? DaysPerWeek : CountBits(slot.Days);
-                    checks  = (int)Math.Round((slot.WindowMinutes / (double)focusIntervalMinutes) * activeDays / (double)DaysPerWeek);
+                    int activeDays           = slot.Days == AppConstants.LegacyAllDaysValue ? AppConstants.DaysPerWeek : CountBits(slot.Days);
+                    checks  = (int)Math.Round((slot.WindowMinutes / (double)focusIntervalMinutes) * activeDays / (double)AppConstants.DaysPerWeek);
                     focus  += checks + UnitsPerDetectedUpload * Math.Min(checks, DailyUploadLimitPerChannel);
                     break;
             }
@@ -277,4 +273,58 @@ public static class ApiQuotaHelper
         int Chunks(int count) => count <= 0 ? 0 : (int)Math.Ceiling(count / (double)YouTubeConstants.BanCheckChunkSize);
         return Chunks(activeChannelCount) + Chunks(dormantChannelCount);
     }
+
+    /// <summary>
+    /// 全チャンネルの1日の推定消費ユニット数（監視分＋チャンネル生存確認の固定分）。
+    /// 画面に出す見込み・警告・監視間隔の判定は、すべてこの値を使う。
+    /// </summary>
+    public static int EstimateTotalDailyUnits(
+        int globalIntervalMinutes,
+        IEnumerable<YTNotifier.Models.ChannelInfo> channels)
+    {
+        var channelList   = channels.ToList();
+        var monitorUnits  = EstimateDailyUnitsForChannels(globalIntervalMinutes, channelList);
+        var banCheckUnits = EstimateBanCheckUnitsForChannels(channelList);
+        return monitorUnits + banCheckUnits;
+    }
+
+    /// <summary>
+    /// 1チャンネルの時間指定スロットを編集中の値に置き換えた場合の、全体の1日の推定消費ユニット数
+    /// （監視分＋チャンネル生存確認の固定分）。チャンネル詳細画面の表示と保存時の警告で使う。
+    /// </summary>
+    public static int EstimateTotalDailyUnitsWithEditedSlots(
+        int globalIntervalMinutes,
+        IEnumerable<YTNotifier.Models.ChannelInfo> channels,
+        string editedChannelId,
+        IEnumerable<YTNotifier.Models.FocusSlot> editedSlots)
+    {
+        var channelList        = channels.ToList();
+        var otherChannelUnits  = EstimateDailyUnitsForChannels(
+            globalIntervalMinutes,
+            channelList.Where(c => c.ChannelId != editedChannelId));
+        var editedChannelUnits = EstimateDailyUnitsForFocusSlots(editedSlots, globalIntervalMinutes);
+        var banCheckUnits      = EstimateBanCheckUnitsForChannels(channelList);
+        return otherChannelUnits + editedChannelUnits + banCheckUnits;
+    }
+
+    /// <summary>推定消費ユニット数を、1日の上限に対する%に換算する（上限なしの場合は 0）。</summary>
+    public static double ToDailyLimitPercent(int units)
+        => DailyLimit > 0 ? units * 100.0 / DailyLimit : 0;
+
+    /// <summary>1日の推定消費ユニット数から、警告の段階を判定する</summary>
+    public static YTNotifier.Models.QuotaWarningLevel EvaluateQuotaWarning(int dailyUnits)
+    {
+        if (dailyUnits > DailyLimit) return YTNotifier.Models.QuotaWarningLevel.Exceeded;
+        if (ToDailyLimitPercent(dailyUnits) >= QuotaWarnLowThresholdPct) return YTNotifier.Models.QuotaWarningLevel.Caution;
+        return YTNotifier.Models.QuotaWarningLevel.None;
+    }
+
+    /// <summary>
+    /// チャンネル一覧から生存確認の固定分を求める。
+    /// 有効かつ休眠でない件数と休眠の件数を数えて EstimateDailyUnitsForBanCheck に渡す。
+    /// </summary>
+    private static int EstimateBanCheckUnitsForChannels(IReadOnlyCollection<YTNotifier.Models.ChannelInfo> channelList)
+        => EstimateDailyUnitsForBanCheck(
+            channelList.Count(c => c.IsEnabled && !c.IsDormant),
+            channelList.Count(c => c.IsDormant));
 }
