@@ -43,12 +43,12 @@ public partial class MainWindow : System.Windows.Window
     private bool   _applyingCompactMode        = false;
 
     // ===== コンパクトモード（設定タブのトグル）=====
-    private void CompactModeToggle_Changed(object sender, RoutedEventArgs e)
+    private void CompactModeToggle_Changed(object sender, RoutedEventArgs eventArgs)
     {
         if (_loadingSettings || _applyingCompactMode) return;
         var enabled = CompactModeToggle.IsChecked == true;
-        SettingsService.Instance.Settings.CompactMode = enabled;
-        AppLogger.Log(LogMsg.SettingCompactMode, null, AppLogger.OnOffText(enabled));
+        SettingsChangeService.Apply(_settingsService, settings => settings.CompactMode = enabled,
+            LogMsg.SettingCompactMode, AppLogger.OnOffText(enabled));
         ApplyCompactMode(enabled);
     }
 
@@ -58,7 +58,8 @@ public partial class MainWindow : System.Windows.Window
         _applyingCompactMode = true;
         try
         {
-            SettingsService.Instance.Settings.CompactMode = enabled;
+            // 保存の印は skipSave でなければ付ける（起動時の復元などでは付けない）
+            SettingsChangeService.ApplyUiState(_settingsService, settings => settings.CompactMode = enabled, markDirty: !skipSave);
             CompactModeToggle.IsChecked = enabled;
 
             if (enabled)
@@ -103,7 +104,6 @@ public partial class MainWindow : System.Windows.Window
         finally
         {
             _applyingCompactMode = false;
-            if (!skipSave) SettingsService.Instance.MarkDirty();
         }
     }
 
@@ -140,11 +140,7 @@ public partial class MainWindow : System.Windows.Window
     // サイドバー折畳の共通処理
     private void SetStatusTextVisibility(Visibility visibility)
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (StatusBadge.Template?.FindName("StatusText", StatusBadge) is System.Windows.Controls.TextBlock txt)
-                txt.Visibility = visibility;
-        }, System.Windows.Threading.DispatcherPriority.Loaded);
+        StatusText.Visibility = visibility;
     }
 
     private void SetSidebarLabels(Visibility visibility)
@@ -187,12 +183,11 @@ public partial class MainWindow : System.Windows.Window
         SetSidebarLabels(Visibility.Collapsed);
         SetStatusTextVisibility(Visibility.Collapsed);
         UpdateToggleIcon("▶");
-        UpdateToggleIconColor(MonitorService.Instance.IsRunning);
+        UpdateToggleIconColor(_monitorService.IsRunning);
         UpdateNavWatchBadge();
-        SettingsService.Instance.Settings.SidebarCollapsed = true;
+        SettingsChangeService.ApplyUiState(_settingsService, settings => settings.SidebarCollapsed = true, markDirty: !skipSave);
         UpdateMinWidth();
         SyncWindowWidth();
-        if (!skipSave) SettingsService.Instance.MarkDirty();
     }
 
     private void ExpandSidebar(bool skipSave = false)
@@ -205,35 +200,43 @@ public partial class MainWindow : System.Windows.Window
         SetStatusTextVisibility(Visibility.Visible);
         UpdateToggleIcon("◀");
         UpdateToggleIconColor(false);
-        UpdateMonitorStatus(MonitorService.Instance.IsRunning);
+        UpdateMonitorStatus(_monitorService.IsRunning);
         UpdateNavWatchBadge();
-        SettingsService.Instance.Settings.SidebarCollapsed = false;
+        SettingsChangeService.ApplyUiState(_settingsService, settings => settings.SidebarCollapsed = false, markDirty: !skipSave);
         UpdateMinWidth();
         SyncWindowWidth();
-        if (!skipSave) SettingsService.Instance.MarkDirty();
     }
 
     // ===== 常に前面（設定タブのトグル）=====
-    private void AlwaysOnTopToggle_Changed(object sender, RoutedEventArgs e)
+    private void AlwaysOnTopToggle_Changed(object sender, RoutedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
-        var enabled = AlwaysOnTopToggle.IsChecked == true;
+        SetAlwaysOnTop(AlwaysOnTopToggle.IsChecked == true);
+    }
+
+    // 常に前面の切り替え（設定タブのトグル・サイドバーのピンボタン共通）。
+    // 画面の前面表示・設定の変更・記録・トグルとピンボタンの表示をそろえる。
+    private void SetAlwaysOnTop(bool enabled)
+    {
         Topmost = enabled;
-        SettingsService.Instance.Settings.AlwaysOnTop = enabled;
-        AppLogger.Log(LogMsg.SettingAlwaysOnTop, null, AppLogger.OnOffText(enabled));
+        SettingsChangeService.Apply(_settingsService, settings => settings.AlwaysOnTop = enabled,
+            LogMsg.SettingAlwaysOnTop, AppLogger.OnOffText(enabled));
+
+        // トグルの表示を合わせる（変更イベントで同じ処理が二重に走らないよう、読み込み中の印で囲む）
+        _loadingSettings = true;
+        AlwaysOnTopToggle.IsChecked = enabled;
+        _loadingSettings = false;
         UpdatePinButton(enabled);
-        SettingsService.Instance.MarkDirty();
     }
 
     private const string DebugDllName           = "YTNotifier.Debug.dll";
     private static readonly string DebugDllPath = System.IO.Path.Combine(
-        System.IO.Path.GetDirectoryName(Environment.ProcessPath
-            ?? System.Reflection.Assembly.GetExecutingAssembly().Location) ?? "",
+        System.IO.Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory,
         DebugDllName);
 
     internal static bool IsDebugDllAvailable() => System.IO.File.Exists(DebugDllPath);
 
-    private void OpenDebugWindow_Click(object sender, RoutedEventArgs e)
+    private void OpenDebugWindow_Click(object sender, RoutedEventArgs eventArgs)
     {
         try
         {

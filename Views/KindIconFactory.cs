@@ -39,6 +39,22 @@ internal static class KindIconFactory
     private const double LiveEllipseTop      = 7;   // Canvas 上の上位置
     private const double IconStrokeThickness = 2;
 
+    // 種別トグル（チャンネル行の編集モード・チャンネル追加）用の大きさ
+    private const double ToggleIconSize       = 18;  // Viewbox の一辺
+    private const double ToggleCanvasSize     = 22;  // 内部 Canvas の一辺（動画・Short）
+    private const double ToggleLiveCanvasSize = 24;  // 内部 Canvas の一辺（ライブ）
+
+    /// <summary>種別トグル用の大きさで種別アイコンを組み立て、指定の色を塗って返す</summary>
+    /// <param name="kind">対象の種別（Video / Short / Live）</param>
+    /// <param name="color">アイコンに塗る色</param>
+    internal static UIElement BuildToggleIcon(VideoKind kind, Brush color)
+    {
+        var canvasSize = kind == VideoKind.Live ? ToggleLiveCanvasSize : ToggleCanvasSize;
+        var (icon, setColor) = Build(kind, ToggleIconSize, canvasSize);
+        setColor(color);
+        return icon;
+    }
+
     /// <summary>種別アイコンを組み立てて返す。色は setColor で後から変更できる</summary>
     /// <param name="kind">対象の種別（Video / Short / Live）</param>
     /// <param name="iconSize">Viewbox の一辺（px）</param>

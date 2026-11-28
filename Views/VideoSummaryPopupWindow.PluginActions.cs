@@ -111,7 +111,7 @@ public partial class VideoSummaryPopupWindow
         foreach (var descriptor in OrderPluginsByPriority())
         {
             if (descriptor.Contributes?.Commands is not { Count: > 0 } declared) continue;
-            if (!PluginBridge.Instance.IsPluginEnabled(descriptor.Folder)) continue;
+            if (!_pluginBridge.IsPluginEnabled(descriptor.Folder)) continue;
 
             var acceptedForPlugin = 0;
             foreach (var command in declared)
@@ -141,14 +141,14 @@ public partial class VideoSummaryPopupWindow
     /// プラグインを設定「プラグイン」ページの表示・優先順（<see cref="PluginBridge.GetPluginOrder"/>）で並べる。
     /// 記録に無いプラグインは末尾（発見順を保つ安定ソート）。
     /// </summary>
-    private static List<PluginDescriptor> OrderPluginsByPriority()
+    private List<PluginDescriptor> OrderPluginsByPriority()
     {
-        var order        = PluginBridge.Instance.GetPluginOrder();
+        var order        = _pluginBridge.GetPluginOrder();
         var rankByFolder = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var orderIndex = 0; orderIndex < order.Count; orderIndex++)
             if (!rankByFolder.ContainsKey(order[orderIndex])) rankByFolder[order[orderIndex]] = orderIndex;
 
-        return PluginBridge.Instance.Plugins
+        return _pluginBridge.Plugins
             .OrderBy(p => rankByFolder.TryGetValue(p.Folder, out var rank) ? rank : int.MaxValue)
             .ToList();
     }
@@ -335,13 +335,13 @@ public partial class VideoSummaryPopupWindow
         return button;
     }
 
-    private async void ActionButton_Click(object sender, RoutedEventArgs e)
+    private async void ActionButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (sender is Button { Tag: ActionCommand entry })
             await RunActionAsync(entry);
     }
 
-    private async void ActionMenuItem_Click(object sender, RoutedEventArgs e)
+    private async void ActionMenuItem_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (sender is MenuItem { Tag: ActionCommand entry })
             await RunActionAsync(entry);
@@ -360,7 +360,7 @@ public partial class VideoSummaryPopupWindow
 
         ShowActionStatus(StatusRunningText, target);
 
-        var invokeResult = await PluginBridge.Instance.InvokeAsync(entry.Command.Job, BuildInvokeInput(entry.Command));
+        var invokeResult = await _pluginBridge.InvokeAsync(entry.Command.Job, BuildInvokeInput(entry.Command));
 
         if (invokeResult.HostUnavailable)
         {
@@ -410,7 +410,7 @@ public partial class VideoSummaryPopupWindow
         PluginActionsPanel.Visibility        = Visibility.Collapsed;
     }
 
-    private void SidePanelClose_Click(object sender, RoutedEventArgs e) => CloseSidePanel();
+    private void SidePanelClose_Click(object sender, RoutedEventArgs eventArgs) => CloseSidePanel();
 
     // ── (e) Title の丸め（全角換算12） ─────────────────────────────────
 

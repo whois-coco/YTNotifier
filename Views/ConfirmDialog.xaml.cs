@@ -28,9 +28,9 @@ public partial class ConfirmDialog : Window
         return dlg.ShowDialog();
     }
 
-    private void TitleBar_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        => WindowTitleBarHelper.DragMoveOnPress(this, e);
+    private void TitleBar_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.DragMoveOnPress(this, eventArgs);
 
-    private void Ok_Click(object sender, RoutedEventArgs e)     { DialogResult = true;  Close(); }
-    private void Cancel_Click(object sender, RoutedEventArgs e) { DialogResult = false; Close(); }
+    private void Ok_Click(object sender, RoutedEventArgs eventArgs)     { DialogResult = true;  Close(); }
+    private void Cancel_Click(object sender, RoutedEventArgs eventArgs) { DialogResult = false; Close(); }
 }

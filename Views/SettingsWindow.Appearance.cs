@@ -12,15 +12,13 @@ namespace YTNotifier.Views;
 // 部分クラス: ウィンドウ色・差し色（アクセント色）
 public partial class SettingsWindow : Window
 {
-    private void WindowColorComboBox_Changed(object sender, SelectionChangedEventArgs e)
+    private void WindowColorComboBox_Changed(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         if (WindowColorComboBox.SelectedItem is not WindowColorOption option) return;
 
-        SettingsService.Instance.Settings.Theme = option.Theme;
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(LogMsg.SettingWindowColor, null, option.Label);
-        App.ApplyTheme(option.Theme);
+        SettingsChangeService.Apply(_settingsService, settings => settings.Theme = option.Theme, LogMsg.SettingWindowColor, option.Label);
+        App.ApplyTheme(option.Theme, _settingsService.Settings.AccentColorOverride);
     }
 
     // ウィンドウ色ドロップダウンの選択肢（テーマ・ラベル・色見本の色）。ドロップダウンの並び順はこの並びのとおり。
@@ -100,7 +98,7 @@ public partial class SettingsWindow : Window
 
     private void UpdateAccentColorSelection()
     {
-        var currentHex = SettingsService.Instance.Settings.AccentColorOverride;
+        var currentHex = _settingsService.Settings.AccentColorOverride;
         foreach (var child in AccentColorGrid.Children)
         {
             if (child is not Border swatch) continue;
@@ -132,44 +130,40 @@ public partial class SettingsWindow : Window
         AccentColorResetRow.Opacity          = hasOverride ? 1.0 : AppConstants.DisabledControlOpacity;
     }
 
-    private void AccentColorSplitButton_Click(object sender, MouseButtonEventArgs e)
+    private void AccentColorSplitButton_Click(object sender, MouseButtonEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         AccentColorPopup.IsOpen = !AccentColorPopup.IsOpen;
     }
 
-    private void AccentColorSwatch_Selected(object sender, MouseButtonEventArgs e)
+    private void AccentColorSwatch_Selected(object sender, MouseButtonEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         var selectedHex = (sender as FrameworkElement)?.Tag as string;
         if (string.IsNullOrEmpty(selectedHex)) return;
-        if (selectedHex == SettingsService.Instance.Settings.AccentColorOverride)
+        if (selectedHex == _settingsService.Settings.AccentColorOverride)
         {
             AccentColorPopup.IsOpen = false;
             return;
         }
 
-        SettingsService.Instance.Settings.AccentColorOverride = selectedHex;
-        SettingsService.Instance.MarkDirty();
+        SettingsChangeService.Apply(_settingsService, settings => settings.AccentColorOverride = selectedHex, LogMsg.SettingAccentColor, selectedHex);
         App.ApplyAccentOverride(selectedHex);
-        AppLogger.Log(LogMsg.SettingAccentColor, null, selectedHex);
         AccentColorPopup.IsOpen = false;
         UpdateAccentColorSelection();
     }
 
-    private void AccentColorResetRow_Click(object sender, MouseButtonEventArgs e)
+    private void AccentColorResetRow_Click(object sender, MouseButtonEventArgs eventArgs)
     {
         if (_loadingSettings) return;
-        if (string.IsNullOrEmpty(SettingsService.Instance.Settings.AccentColorOverride))
+        if (string.IsNullOrEmpty(_settingsService.Settings.AccentColorOverride))
         {
             AccentColorPopup.IsOpen = false;
             return;
         }
 
-        SettingsService.Instance.Settings.AccentColorOverride = null;
-        SettingsService.Instance.MarkDirty();
+        SettingsChangeService.Apply(_settingsService, settings => settings.AccentColorOverride = null, LogMsg.SettingAccentColor, AccentColorDefaultLogValue);
         App.ApplyAccentOverride(null);
-        AppLogger.Log(LogMsg.SettingAccentColor, null, AccentColorDefaultLogValue);
         AccentColorPopup.IsOpen = false;
         UpdateAccentColorSelection();
     }

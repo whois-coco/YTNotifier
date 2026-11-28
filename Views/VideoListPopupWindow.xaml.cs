@@ -56,8 +56,15 @@ public partial class VideoListPopupWindow : Window
     private readonly VideoKind   _kind;
     private readonly bool        _allowSummary;
 
-    public VideoListPopupWindow(Window owner, ChannelInfo channel, VideoKind kind, List<PendingVideoEntry> entries, bool allowSummary = true)
+    // 動画の詳細画面へ渡す部品
+    private readonly SettingsService _settingsService;
+    private readonly PluginBridge    _pluginBridge;
+
+    public VideoListPopupWindow(Window owner, ChannelInfo channel, VideoKind kind, List<PendingVideoEntry> entries,
+        SettingsService settingsService, PluginBridge pluginBridge, bool allowSummary = true)
     {
+        _settingsService = settingsService;
+        _pluginBridge    = pluginBridge;
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         MinWidth                = RecentUploadsWindowMinWidth * WindowScaleService.GetScaleFactor();
@@ -78,8 +85,11 @@ public partial class VideoListPopupWindow : Window
     }
 
     /// <summary>チャンネルの最新投稿スナップショット一覧（サムネイル・種別ピル・動画時間・経過表示つき）</summary>
-    public VideoListPopupWindow(Window owner, ChannelInfo channel, List<RecentUploadEntry> entries)
+    public VideoListPopupWindow(Window owner, ChannelInfo channel, List<RecentUploadEntry> entries,
+        SettingsService settingsService, PluginBridge pluginBridge)
     {
+        _settingsService = settingsService;
+        _pluginBridge    = pluginBridge;
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         MinWidth                = RecentUploadsWindowMinWidth * WindowScaleService.GetScaleFactor();
@@ -96,6 +106,24 @@ public partial class VideoListPopupWindow : Window
             EntriesPanel.Children.Add(BuildRecentUploadRow(channel, entry));
 
         AppLogger.Log(LogMsg.RecentUploadsPopupOpened, null, channel.ChannelName, entries.Count);
+    }
+
+    /// <summary>種別の札を組み立てる</summary>
+    private Border BuildKindPill(string label, string backgroundKey, string foregroundKey)
+    {
+        return new Border
+        {
+            CornerRadius = new CornerRadius(BadgeCornerRadius),
+            Padding      = BadgePadding,
+            Margin       = BadgeMargin,
+            Background   = (Brush)TryFindResource(backgroundKey),
+            Child = new TextBlock
+            {
+                Text       = label,
+                FontSize   = MetaFontSize,
+                Foreground = (Brush)TryFindResource(foregroundKey)
+            }
+        };
     }
 
     private UIElement BuildLiveEntryRow(PendingVideoEntry entry)
@@ -115,19 +143,7 @@ public partial class VideoListPopupWindow : Window
         var (pillLabel, pillBgKey, pillFgKey) = _kind == VideoKind.Premiere
             ? ("プレミア", "KindPillPremiereBgBrush", "KindPillPremiereFgBrush")
             : ("ライブ",   "KindPillLiveBgBrush",     "KindPillLiveFgBrush");
-        var kindPill = new Border
-        {
-            CornerRadius = new CornerRadius(BadgeCornerRadius),
-            Padding      = BadgePadding,
-            Margin       = BadgeMargin,
-            Background   = (Brush)TryFindResource(pillBgKey),
-            Child = new TextBlock
-            {
-                Text       = pillLabel,
-                FontSize   = MetaFontSize,
-                Foreground = (Brush)TryFindResource(pillFgKey)
-            }
-        };
+        var kindPill = BuildKindPill(pillLabel, pillBgKey, pillFgKey);
 
         var metaRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = MetaRowMargin };
         metaRow.Children.Add(kindPill);
@@ -163,7 +179,7 @@ public partial class VideoListPopupWindow : Window
         card.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            new VideoSummaryPopupWindow(this, _channel, _kind, entry.Title, entry.VideoId, allowSummary: _allowSummary).ShowDialog();
+            new VideoSummaryPopupWindow(this, _channel, _kind, entry.Title, entry.VideoId, _settingsService, _pluginBridge, allowSummary: _allowSummary).ShowDialog();
         };
         return card;
     }
@@ -187,6 +203,30 @@ public partial class VideoListPopupWindow : Window
     }
 
     private UIElement BuildRecentUploadRow(ChannelInfo channel, RecentUploadEntry entry)
+    {
+        var thumbnailArea = BuildRecentUploadThumbnailArea(channel, entry);
+        var infoPanel     = BuildRecentUploadInfoPanel(channel, entry);
+
+        var row = new DockPanel();
+        DockPanel.SetDock(thumbnailArea, Dock.Left);
+        row.Children.Add(thumbnailArea);
+        row.Children.Add(infoPanel);
+
+        var card = new Border
+        {
+            CornerRadius    = new CornerRadius(CardCornerRadius),
+            BorderThickness = new Thickness(CardBorderThickness),
+            Padding         = CardPadding,
+            Margin          = new Thickness(0, 0, 0, RowBottomMargin),
+            Background      = (Brush)TryFindResource("SurfaceElevatedBrush"),
+            BorderBrush     = (Brush)TryFindResource("BorderBrush"),
+            Child           = row
+        };
+        return card;
+    }
+
+    /// <summary>最新動画一覧の行のサムネイル欄（動画時間／LIVE のバッジつき）。クリックで動画ページを開く</summary>
+    private Grid BuildRecentUploadThumbnailArea(ChannelInfo channel, RecentUploadEntry entry)
     {
         var thumbnailArea = new Grid { Width = RecentUploadThumbnailWidth, Height = RecentUploadThumbnailHeight };
 
@@ -224,6 +264,20 @@ public partial class VideoListPopupWindow : Window
             thumbnailArea.Children.Add(durationBadge);
         }
 
+        thumbnailArea.Cursor = Cursors.Hand;
+        thumbnailArea.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            var url = YouTubeConstants.WatchUrlBase + entry.VideoId;
+            BrowserLaunchHelper.OpenUrl(url);
+            AppLogger.Log(LogMsg.RecentUploadThumbnailOpened, null, channel.ChannelName);
+        };
+        return thumbnailArea;
+    }
+
+    /// <summary>最新動画一覧の行の情報欄（種別の札・投稿日時・タイトル）。クリックで動画詳細を開く</summary>
+    private StackPanel BuildRecentUploadInfoPanel(ChannelInfo channel, RecentUploadEntry entry)
+    {
         var (pillLabel, pillBgKey, pillFgKey) = entry.Kind switch
         {
             VideoKind.Video    => ("動画",    "KindPillVideoBgBrush",    "KindPillVideoFgBrush"),
@@ -232,19 +286,7 @@ public partial class VideoListPopupWindow : Window
             VideoKind.Premiere => ("プレミア", "KindPillPremiereBgBrush", "KindPillPremiereFgBrush"),
             _                  => ("動画",    "KindPillVideoBgBrush",    "KindPillVideoFgBrush"),
         };
-        var kindPill = new Border
-        {
-            CornerRadius = new CornerRadius(BadgeCornerRadius),
-            Padding      = BadgePadding,
-            Margin       = BadgeMargin,
-            Background   = (Brush)TryFindResource(pillBgKey),
-            Child = new TextBlock
-            {
-                Text       = pillLabel,
-                FontSize   = MetaFontSize,
-                Foreground = (Brush)TryFindResource(pillFgKey)
-            }
-        };
+        var kindPill = BuildKindPill(pillLabel, pillBgKey, pillFgKey);
 
         var elapsedText = new TextBlock
         {
@@ -272,40 +314,15 @@ public partial class VideoListPopupWindow : Window
         infoPanel.Children.Add(metaRow);
         infoPanel.Children.Add(titleText);
 
-        thumbnailArea.Cursor = Cursors.Hand;
-        thumbnailArea.MouseLeftButtonUp += (_, e) =>
-        {
-            e.Handled = true;
-            var url = YouTubeConstants.WatchUrlBase + entry.VideoId;
-            BrowserLaunchHelper.OpenUrl(url);
-            AppLogger.Log(LogMsg.RecentUploadThumbnailOpened, null, channel.ChannelName);
-        };
-
         infoPanel.Cursor = Cursors.Hand;
         infoPanel.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            new VideoSummaryPopupWindow(this, channel, entry.Kind, entry.Title, entry.VideoId,
+            new VideoSummaryPopupWindow(this, channel, entry.Kind, entry.Title, entry.VideoId, _settingsService, _pluginBridge,
                 duration: entry.Duration, thumbnailUrl: entry.ThumbnailUrl,
                 publishedAt: entry.PublishedAt).ShowDialog();
         };
-
-        var row = new DockPanel();
-        DockPanel.SetDock(thumbnailArea, Dock.Left);
-        row.Children.Add(thumbnailArea);
-        row.Children.Add(infoPanel);
-
-        var card = new Border
-        {
-            CornerRadius    = new CornerRadius(CardCornerRadius),
-            BorderThickness = new Thickness(CardBorderThickness),
-            Padding         = CardPadding,
-            Margin          = new Thickness(0, 0, 0, RowBottomMargin),
-            Background      = (Brush)TryFindResource("SurfaceElevatedBrush"),
-            BorderBrush     = (Brush)TryFindResource("BorderBrush"),
-            Child           = row
-        };
-        return card;
+        return infoPanel;
     }
 
     private static void LoadRecentUploadThumbnail(ChannelInfo channel, RecentUploadEntry entry, Image image)
@@ -337,13 +354,13 @@ public partial class VideoListPopupWindow : Window
             : $"{elapsedDays}日前";
     }
 
-    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.DragMoveOnPress(this, e);
+    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.DragMoveOnPress(this, eventArgs);
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs eventArgs) => Close();
 
-    private void VideoListPopupWindow_KeyDown(object sender, KeyEventArgs e)
+    private void VideoListPopupWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) Close();
+        if (eventArgs.Key == Key.Escape) Close();
     }
 }

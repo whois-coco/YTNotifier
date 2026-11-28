@@ -137,10 +137,10 @@ public partial class MainWindow : System.Windows.Window
         ui.Placeholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void SearchBoxKeyDownCore(SearchUi ui, System.Windows.Input.KeyEventArgs e)
+    private void SearchBoxKeyDownCore(SearchUi ui, System.Windows.Input.KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Enter)  ExecuteSearchCore(ui);
-        if (e.Key == Key.Escape) ClearSearchCore(ui);
+        if (eventArgs.Key == Key.Enter)  ExecuteSearchCore(ui);
+        if (eventArgs.Key == Key.Escape) ClearSearchCore(ui);
     }
 
     private void SearchButtonClickCore(SearchUi ui)
@@ -204,17 +204,17 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== 検索UIイベントハンドラ（チャンネルリスト） =====
-    private void ChannelSearchBox_GotFocus(object sender, RoutedEventArgs e)  => SearchBoxGotFocusCore(MainSearchUi);
+    private void ChannelSearchBox_GotFocus(object sender, RoutedEventArgs eventArgs)  => SearchBoxGotFocusCore(MainSearchUi);
 
-    private void ChannelSearchBox_LostFocus(object sender, RoutedEventArgs e) => SearchBoxLostFocusCore(MainSearchUi);
+    private void ChannelSearchBox_LostFocus(object sender, RoutedEventArgs eventArgs) => SearchBoxLostFocusCore(MainSearchUi);
 
-    private void ChannelSearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    private void ChannelSearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs eventArgs)
         => SearchBoxTextChangedCore(MainSearchUi);
 
-    private void ChannelSearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-        => SearchBoxKeyDownCore(MainSearchUi, e);
+    private void ChannelSearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs eventArgs)
+        => SearchBoxKeyDownCore(MainSearchUi, eventArgs);
 
-    private void SearchButton_Click(object sender, RoutedEventArgs e)         => SearchButtonClickCore(MainSearchUi);
+    private void SearchButton_Click(object sender, RoutedEventArgs eventArgs)         => SearchButtonClickCore(MainSearchUi);
 
-    private void SearchCancelButton_Click(object sender, RoutedEventArgs e)   => ClearSearchCore(MainSearchUi);
+    private void SearchCancelButton_Click(object sender, RoutedEventArgs eventArgs)   => ClearSearchCore(MainSearchUi);
 }

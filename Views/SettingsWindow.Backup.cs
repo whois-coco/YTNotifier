@@ -11,7 +11,13 @@ public partial class SettingsWindow : Window
     private const string BackupFileFilterSave = "YTNotifierバックアップ (*.ytbk)|*.ytbk";
     private const string BackupFilePrefix     = "YTNotifier_";
 
-    private void ExportBackup_Click(object sender, RoutedEventArgs e)
+    /// <summary>取り込み前に巡回処理の終了を待ちきれなかった場合の表示文言</summary>
+    private const string ImportAbortedCheckBusyMessage = "巡回処理の終了を待てなかったため、インポートを中止しました。しばらくしてから再度お試しください。";
+
+    /// <summary>エラー表示に使うブラシのキー</summary>
+    private const string ErrorBrushKey = "ErrorBrush";
+
+    private void ExportBackup_Click(object sender, RoutedEventArgs eventArgs)
     {
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
@@ -24,7 +30,7 @@ public partial class SettingsWindow : Window
         if (dlg.ShowDialog() != true) return;
         try
         {
-            var path = SettingsService.Instance.Backup.ExportBackup(dlg.FileName, includeState: true);
+            var path = _settingsService.Backup.ExportBackup(dlg.FileName, includeState: true);
             BackupStatusText.Text = $"✅ エクスポート完了: {System.IO.Path.GetFileName(path)}";
             MainWindow.SetDynamicBrush(BackupStatusText, TextBlock.ForegroundProperty, "SuccessBrush");
             AppLogger.Log(LogMsg.SettingBackupExported, null, System.IO.Path.GetFileName(path));
@@ -36,7 +42,7 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void ImportBackup_Click(object sender, RoutedEventArgs e)
+    private async void ImportBackup_Click(object sender, RoutedEventArgs eventArgs)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
@@ -48,17 +54,34 @@ public partial class SettingsWindow : Window
 
         if (ConfirmDialog.Show(this, "復元の確認", "現在の設定がバックアップで上書きされます。\n続行しますか？", "上書きする") != true) return;
 
-        var currentTraceLogEnabled = SettingsService.Instance.Settings.TraceLogEnabled;
-        var (success, message) = SettingsService.Instance.Backup.ImportBackup(dlg.FileName);
-        BackupStatusText.Text = success ? $"✅ {message}" : $"❌ {message}";
-        MainWindow.SetDynamicBrush(BackupStatusText, TextBlock.ForegroundProperty, success ? "SuccessBrush" : "ErrorBrush");
-        if (success)
+        // 巡回中の古いデータで取り込み内容が上書きされないよう、取り込み中は監視を止める
+        var wasMonitorRunning = _monitorService.IsRunning;
+        if (wasMonitorRunning) _monitorService.Stop();
+        try
         {
-            SettingsService.Instance.Settings.TraceLogEnabled = currentTraceLogEnabled;
-            SettingsService.Instance.SaveSettings();
-            AppLogger.Log(LogMsg.SettingBackupImported, null, System.IO.Path.GetFileName(dlg.FileName));
-            LoadSettings();
-            App.ApplyTheme(SettingsService.Instance.Settings.Theme);
+            if (!await _monitorService.WaitForCheckIdleAsync())
+            {
+                BackupStatusText.Text = ImportAbortedCheckBusyMessage;
+                MainWindow.SetDynamicBrush(BackupStatusText, TextBlock.ForegroundProperty, ErrorBrushKey);
+                return;
+            }
+
+            var currentTraceLogEnabled = _settingsService.Settings.TraceLogEnabled;
+            var (success, message) = _settingsService.Backup.ImportBackup(dlg.FileName);
+            BackupStatusText.Text = success ? $"✅ {message}" : $"❌ {message}";
+            MainWindow.SetDynamicBrush(BackupStatusText, TextBlock.ForegroundProperty, success ? "SuccessBrush" : "ErrorBrush");
+            if (success)
+            {
+                SettingsChangeService.RestoreTraceLogSetting(currentTraceLogEnabled, _settingsService);
+                AppLogger.Log(LogMsg.SettingBackupImported, null, System.IO.Path.GetFileName(dlg.FileName));
+                LoadSettings();
+                App.ApplyTheme(_settingsService.Settings.Theme, _settingsService.Settings.AccentColorOverride);
+            }
+        }
+        finally
+        {
+            // 取り込みの成否・中止にかかわらず、止める前に動いていた場合は再開する
+            if (wasMonitorRunning) _monitorService.Start();
         }
     }
 }

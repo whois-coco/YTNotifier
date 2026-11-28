@@ -45,7 +45,7 @@ public partial class MainWindow : System.Windows.Window
     internal void RefreshDormantChannelList()
     {
         DormantChannelList.Children.Clear();
-        var channels        = SettingsService.Instance.Channels.GetChannelsSnapshot();
+        var channels        = _settingsService.Channels.GetChannelsSnapshot();
         var dormantChannels = channels.Where(c => c.IsDormant).ToList();
 
         var keyword = _dormantSearchQuery;
@@ -63,8 +63,8 @@ public partial class MainWindow : System.Windows.Window
 
         if (_currentNav == "Dormant")
             TitleCountText.Text = $"{dormantChannels.Count}{AppConstants.ChannelCountUnitSuffix}";
-        var categories = SettingsService.Instance.Channels.DormantCategories.OrderBy(c => c.SortOrder);
-        var settings = SettingsService.Instance.Settings;
+        var categories = _settingsService.Channels.DormantCategories.OrderBy(c => c.SortOrder);
+        var settings = _settingsService.Settings;
 
         // カテゴリなし表示（NoCategoryMode）、または休眠カテゴリが1件もない場合は、
         // 見出し行を出さず折りたたみ状態も無視して、カテゴリ表示と同じ並び
@@ -98,7 +98,7 @@ public partial class MainWindow : System.Windows.Window
             }
     }
 
-    private void DormantEditModeButton_Click(object sender, RoutedEventArgs e)
+    private void DormantEditModeButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         _dormantEditMode = !_dormantEditMode;
         if (_dormantEditMode)
@@ -118,19 +118,19 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== 検索UIイベントハンドラ（休眠リスト） =====
-    private void DormantSearchButton_Click(object sender, RoutedEventArgs e)  => SearchButtonClickCore(DormantSearchUi);
+    private void DormantSearchButton_Click(object sender, RoutedEventArgs eventArgs)  => SearchButtonClickCore(DormantSearchUi);
 
-    private void DormantChannelSearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    private void DormantChannelSearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs eventArgs)
         => SearchBoxTextChangedCore(DormantSearchUi);
 
-    private void DormantChannelSearchBox_GotFocus(object sender, RoutedEventArgs e)  => SearchBoxGotFocusCore(DormantSearchUi);
+    private void DormantChannelSearchBox_GotFocus(object sender, RoutedEventArgs eventArgs)  => SearchBoxGotFocusCore(DormantSearchUi);
 
-    private void DormantChannelSearchBox_LostFocus(object sender, RoutedEventArgs e) => SearchBoxLostFocusCore(DormantSearchUi);
+    private void DormantChannelSearchBox_LostFocus(object sender, RoutedEventArgs eventArgs) => SearchBoxLostFocusCore(DormantSearchUi);
 
-    private void DormantChannelSearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-        => SearchBoxKeyDownCore(DormantSearchUi, e);
+    private void DormantChannelSearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs eventArgs)
+        => SearchBoxKeyDownCore(DormantSearchUi, eventArgs);
 
-    private void DormantSearchCancelButton_Click(object sender, RoutedEventArgs e)   => ClearSearchCore(DormantSearchUi);
+    private void DormantSearchCancelButton_Click(object sender, RoutedEventArgs eventArgs)   => ClearSearchCore(DormantSearchUi);
 
     private Border CreateDormantChannelRow(ChannelInfo ch) => CreateChannelRowCore(ch, isDormant: true);
 
@@ -149,8 +149,8 @@ public partial class MainWindow : System.Windows.Window
             if (catName != null)
             {
                 var oldCategoryId = ch.CategoryId;
-                var cat = SettingsService.Instance.Channels.AddDormantCategory(catName);
-                SettingsService.Instance.Channels.SetDormantChannelCategory(ch.ChannelId, cat.CategoryId);
+                var cat = _settingsService.Channels.AddDormantCategory(catName);
+                _settingsService.Channels.SetDormantChannelCategory(ch.ChannelId, cat.CategoryId);
                 AppLogger.Log(LogMsg.DormantChannelMovedToCategory, null, ch.ChannelName, catName);
                 RefreshDormantChannelList();
                 CheckCategoryAutoDelete(oldCategoryId, true);
@@ -170,7 +170,7 @@ public partial class MainWindow : System.Windows.Window
             if (!_dormantEditMode) { menu.IsOpen = false; return; }
 
             moveToCatItem.Items.Clear();
-            var dormantCategories = SettingsService.Instance.Channels.DormantCategories;
+            var dormantCategories = _settingsService.Channels.DormantCategories;
             foreach (var cat in dormantCategories.OrderBy(c => c.SortOrder))
             {
                 var item = new MenuItem { Header = cat.CategoryName, Tag = (ch, cat) };
@@ -180,7 +180,7 @@ public partial class MainWindow : System.Windows.Window
                     {
                         var oldCategoryId = targetChannel.CategoryId;
                         AppLogger.Log(LogMsg.DormantChannelMovedToCategory, null, targetChannel.ChannelName, targetCategory.CategoryName);
-                        SettingsService.Instance.Channels.SetDormantChannelCategory(targetChannel.ChannelId, targetCategory.CategoryId);
+                        _settingsService.Channels.SetDormantChannelCategory(targetChannel.ChannelId, targetCategory.CategoryId);
                         RefreshDormantChannelList();
                         CheckCategoryAutoDelete(oldCategoryId, true);
                     }
@@ -192,7 +192,7 @@ public partial class MainWindow : System.Windows.Window
             {
                 var oldCategoryId = ch.CategoryId;
                 AppLogger.Log(LogMsg.DormantChannelMovedToCategory, null, ch.ChannelName, AppConstants.UncategorizedLabel);
-                SettingsService.Instance.Channels.SetDormantChannelCategory(ch.ChannelId, null);
+                _settingsService.Channels.SetDormantChannelCategory(ch.ChannelId, null);
                 RefreshDormantChannelList();
                 CheckCategoryAutoDelete(oldCategoryId, true);
             };
@@ -224,7 +224,7 @@ public partial class MainWindow : System.Windows.Window
         {
             cat.IsCollapsed = !cat.IsCollapsed;
             AppLogger.Log(LogMsg.CategoryCollapsed, null, cat.CategoryName, cat.IsCollapsed ? AppConstants.LogCollapsedText : AppConstants.LogExpandedText);
-            SettingsService.Instance.MarkDirty();
+            _settingsService.MarkDirty();
             RefreshDormantChannelList();
         };
 
@@ -242,16 +242,16 @@ public partial class MainWindow : System.Windows.Window
         renameItem.Click += (_, _) =>
         {
             var newName = ShowCategoryNameDialog("カテゴリ名を変更", cat.CategoryName);
-            if (newName != null) { AppLogger.Log(LogMsg.CategoryRenamed, null, cat.CategoryName, newName); SettingsService.Instance.Channels.RenameDormantCategory(cat.CategoryId, newName); RefreshDormantChannelList(); }
+            if (newName != null) { AppLogger.Log(LogMsg.CategoryRenamed, null, cat.CategoryName, newName); _settingsService.Channels.RenameDormantCategory(cat.CategoryId, newName); RefreshDormantChannelList(); }
         };
 
         var deleteItem = new MenuItem { Header = "🗑 カテゴリを削除" };
         deleteItem.Click += (_, _) =>
         {
-            if (ConfirmDialog.Show(Application.Current.MainWindow as Window ?? this, "カテゴリ削除", $"「{cat.CategoryName}」を削除しますか？\nチャンネルは未分類に移動されます。", "削除") == true)
+            if (ConfirmDialog.Show(this, "カテゴリ削除", $"「{cat.CategoryName}」を削除しますか？\nチャンネルは未分類に移動されます。", "削除") == true)
             {
                 AppLogger.Log(LogMsg.CategoryDeleted, null, cat.CategoryName);
-                SettingsService.Instance.Channels.RemoveDormantCategory(cat.CategoryId);
+                _settingsService.Channels.RemoveDormantCategory(cat.CategoryId);
                 RefreshDormantChannelList();
             }
         };
@@ -272,68 +272,13 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== カテゴリD&Dイベントハンドラ（休眠リスト） =====
-    private void DormantChannelList_DragOver(object sender, DragEventArgs e) => CategoryListDragOverCore(DormantCategoryDnd, e);
+    private void DormantChannelList_DragOver(object sender, DragEventArgs eventArgs) => CategoryListDragOverCore(DormantCategoryDnd, eventArgs);
 
-    private void DormantChannelList_Drop(object sender, DragEventArgs e)     => CategoryListDropCore(DormantCategoryDnd, e);
+    private void DormantChannelList_Drop(object sender, DragEventArgs eventArgs)     => CategoryListDropCore(DormantCategoryDnd, eventArgs);
 
     private void MoveChannelToDormant(ChannelInfo ch)
     {
-        var oldCategoryId = ch.CategoryId;
-        if (!string.IsNullOrEmpty(ch.CategoryId))
-        {
-            var monCat = SettingsService.Instance.Channels.Categories
-                .FirstOrDefault(c => c.CategoryId == ch.CategoryId);
-            if (monCat != null)
-                ch.CategoryId = SettingsService.Instance.Channels.EnsureDormantCategory(monCat.CategoryId, monCat.CategoryName);
-        }
-        ch.IsDormant = true;
-
-        // 休眠中は一切のチェックを許容しない（015修正）：通知種別トグル・時間指定スロットを強制OFF
-        ch.NotifyVideo = false;
-        ch.NotifyShort = false;
-        ch.NotifyLive  = false;
-        foreach (var slot in ch.FocusSlots) slot.IsEnabled = false;
-
-        // 休眠移動時、これまでの動画チェック情報を全て破棄する（015修正）
-        ch.State.LastCheckedVideoId          = string.Empty;
-        ch.State.LastCheckedVideoPublishedAt = null;
-        MonitorService.RunUnderPendingListLock(() =>
-        {
-            ch.State.PendingLives.Clear();
-            ch.State.PendingPremieres.Clear();
-            ch.State.ActiveLives.Clear();
-            ch.State.ActivePremieres.Clear();
-        });
-        ch.State.LastLiveNotifiedId          = string.Empty;
-        ch.State.LastPremiereNotifiedId      = string.Empty;
-        ch.State.LastLiveId                  = string.Empty;
-        ch.State.LastPremiereId              = string.Empty;
-        ch.State.NextLiveCheckAt             = null;
-        ch.State.LiveGraceRemaining          = 0;
-        ch.State.NextPremiereCheckAt         = null;
-        ch.State.LastVideoTitle              = string.Empty;
-        ch.State.LastVideoNotifiedAt         = null;
-        ch.State.LastShortNotifiedId         = string.Empty;
-        ch.State.LastShortTitle              = string.Empty;
-        ch.State.LastShortNotifiedAt         = null;
-        ch.State.LastLiveNotifiedTitle       = string.Empty;
-        ch.State.LastLiveNotifiedAt          = null;
-        ch.State.LastPremiereNotifiedTitle   = string.Empty;
-        ch.State.LastPremiereNotifiedAt      = null;
-        ch.State.LatestTitle                 = null;
-        ch.State.LatestKind                  = null;
-        ch.State.LatestVideoId               = null;
-        ch.State.LatestDuration              = null;
-        ch.State.LatestThumbnailUrl          = null;
-        ch.State.RecentUploads.Clear();
-        ch.State.VideoKindCache.Clear();
-        ch.State.LatestVideoDeleted          = false;
-        ch.State.NoVideosFound               = false;
-        ch.HasUnread                         = false;
-
-        SettingsService.Instance.Channels.MoveChannelToCategoryEnd(ch);
-        SettingsService.Instance.Channels.UpdateChannel(ch);
-        AppLogger.Log(LogMsg.MovedToDormant, null, ch.ChannelName);
+        var oldCategoryId = ChannelDormancyService.MoveToDormant(ch, _settingsService);
         RefreshChannelList();
         RefreshDormantChannelList();
         CheckCategoryAutoDelete(oldCategoryId, false);
@@ -341,23 +286,7 @@ public partial class MainWindow : System.Windows.Window
 
     private void MoveChannelToActive(ChannelInfo ch)
     {
-        var oldCategoryId = ch.CategoryId;
-        if (!string.IsNullOrEmpty(ch.CategoryId))
-        {
-            var dormantCat = SettingsService.Instance.Channels.DormantCategories
-                .FirstOrDefault(c => c.CategoryId == ch.CategoryId);
-            if (dormantCat != null)
-                ch.CategoryId = SettingsService.Instance.Channels.EnsureCategory(dormantCat.CategoryId, dormantCat.CategoryName);
-        }
-        ch.IsDormant        = false;
-        ch.NotifyVideo      = false;
-        ch.NotifyShort      = false;
-        ch.NotifyLive       = false;
-        foreach (var slot in ch.FocusSlots) slot.IsEnabled = false;
-
-        SettingsService.Instance.Channels.MoveChannelToCategoryEnd(ch);
-        SettingsService.Instance.Channels.UpdateChannel(ch);
-        AppLogger.Log(LogMsg.MovedToActive, null, ch.ChannelName);
+        var oldCategoryId = ChannelDormancyService.MoveToActive(ch, _settingsService);
         RefreshChannelList();
         RefreshDormantChannelList();
         CheckCategoryAutoDelete(oldCategoryId, true);

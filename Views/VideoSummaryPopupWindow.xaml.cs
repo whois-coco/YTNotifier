@@ -31,10 +31,25 @@ public partial class VideoSummaryPopupWindow : Window
     /// <summary>拡大率の LayoutTransform。ContextMenu（PluginActions 側）にも同じインスタンスを使い回す。</summary>
     private readonly ScaleTransform _scaleTransform;
 
+    private readonly SettingsService _settingsService;
+    private readonly PluginBridge    _pluginBridge;
+
+    /// <summary>
+    /// 開発者ツール（YTNotifier.Debug）が部品を渡さずに画面を開くための入口。共有の設定サービス・プラグイン連携を使う。
+    /// 本体の画面からは部品を受け取る方のコンストラクタを使う
+    /// </summary>
+    public VideoSummaryPopupWindow(Window owner, ChannelInfo channel, VideoKind kind, string title, string videoId)
+        : this(owner, channel, kind, title, videoId, SettingsService.Instance, PluginBridge.Instance)
+    {
+    }
+
     public VideoSummaryPopupWindow(Window owner, ChannelInfo channel, VideoKind kind, string title,
-        string videoId, TimeSpan? duration = null, bool allowSummary = true, bool isPending = false,
+        string videoId, SettingsService settingsService, PluginBridge pluginBridge,
+        TimeSpan? duration = null, bool allowSummary = true, bool isPending = false,
         string? thumbnailUrl = null, DateTime? publishedAt = null)
     {
+        _settingsService = settingsService;
+        _pluginBridge    = pluginBridge;
         InitializeComponent();
         _scaleTransform = WindowScaleService.ApplyToNewWindow(this);
         WindowCornerHelper.ApplyOnLoaded(this);
@@ -104,7 +119,7 @@ public partial class VideoSummaryPopupWindow : Window
 
     private void LoadThumbnailIfAvailable(ChannelInfo channel, VideoKind kind, string? thumbnailUrl = null)
     {
-        if (SettingsService.Instance.Settings.ToastStyle != ToastStyle.Thumbnail) return;
+        if (_settingsService.Settings.ToastStyle != ToastStyle.Thumbnail) return;
 
         if (ImageCacheService.TryGetCachedThumbnail(channel.ChannelId, kind, _videoId, out var cached) && cached != null)
         {
@@ -151,7 +166,7 @@ public partial class VideoSummaryPopupWindow : Window
     {
         if ((kind != VideoKind.Video && kind != VideoKind.Short && kind != VideoKind.Premiere) || string.IsNullOrEmpty(videoId)) return;
 
-        var apiKey = GeminiApiKeyService.Load(SettingsService.Instance.ConfDir);
+        var apiKey = GeminiApiKeyService.Load(_settingsService.ConfDir);
         if (string.IsNullOrEmpty(apiKey)) return;
 
         SummaryButton.Visibility = Visibility.Visible;
@@ -188,9 +203,9 @@ public partial class VideoSummaryPopupWindow : Window
         SidePanelBorder.Visibility      = Visibility.Visible;
     }
 
-    private async void SummaryButton_Click(object sender, RoutedEventArgs e)
+    private async void SummaryButton_Click(object sender, RoutedEventArgs eventArgs)
     {
-        var apiKey = GeminiApiKeyService.Load(SettingsService.Instance.ConfDir);
+        var apiKey = GeminiApiKeyService.Load(_settingsService.ConfDir);
         if (string.IsNullOrEmpty(apiKey)) return;
 
         SummaryButton.IsEnabled = false;
@@ -199,7 +214,7 @@ public partial class VideoSummaryPopupWindow : Window
         SidePanelStatusText.Visibility = Visibility.Visible;
 
         // 要約は Gemini 直渡しのみ。プラグインの要約は video.detail.actions のプラグインボタン経由で提供する。
-        var result = await GeminiSummaryService.SummarizeVideoAsync(apiKey, _videoId,
+        var result = await GeminiSummaryService.SummarizeVideoAsync(apiKey, _videoId, _settingsService.UsageStats,
             onChunk: partialText => SidePanelStatusText.Text = SummaryStatusRunningText + "\n" + partialText);
 
         if (result.Success && result.Headline != null && result.Detail != null)
@@ -214,13 +229,13 @@ public partial class VideoSummaryPopupWindow : Window
         }
     }
 
-    private void TitleBar_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-        => WindowTitleBarHelper.DragMoveOnPress(this, e);
+    private void TitleBar_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.DragMoveOnPress(this, eventArgs);
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs eventArgs) => Close();
 
-    private void VideoSummaryPopupWindow_KeyDown(object sender, KeyEventArgs e)
+    private void VideoSummaryPopupWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) Close();
+        if (eventArgs.Key == Key.Escape) Close();
     }
 }

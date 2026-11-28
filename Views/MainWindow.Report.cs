@@ -56,8 +56,8 @@ public partial class MainWindow : System.Windows.Window
     {
         try
         {
-            var history  = SettingsService.Instance.UsageStats.GetReportHistorySnapshot();
-            var channels = SettingsService.Instance.Channels.GetChannelsSnapshot();
+            var history  = _settingsService.UsageStats.GetReportHistorySnapshot();
+            var channels = _settingsService.Channels.GetChannelsSnapshot();
 
             UpdateReportSummary(history);
             UpdateReportQuotaDonuts(channels);
@@ -90,12 +90,9 @@ public partial class MainWindow : System.Windows.Window
     /// <summary>API使用量ドーナツ3つ（見積り・実使用・Gemini）を更新する</summary>
     private void UpdateReportQuotaDonuts(List<ChannelInfo> channels)
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         var interval = settings.CheckIntervalMinutes;
-        var banCheckUnits = ApiQuotaHelper.EstimateDailyUnitsForBanCheck(
-            channels.Count(c => c.IsEnabled && !c.IsDormant),
-            channels.Count(c => c.IsDormant));
-        var daily    = ApiQuotaHelper.EstimateDailyUnitsForChannels(interval, channels) + banCheckUnits;
+        var daily    = ApiQuotaHelper.EstimateTotalDailyUnits(interval, channels);
 
         var (normalUnits, lowFreqUnits, focusUnits) =
             ApiQuotaHelper.EstimateDailyUnitsByMode(interval, channels);
@@ -109,7 +106,7 @@ public partial class MainWindow : System.Windows.Window
             });
 
         // 当日実使用量ドーナツ（クォータ期間 = 太平洋時間0:00リセット）。カテゴリ別に3セグメント表示。
-        var appState              = SettingsService.Instance.MonitorState.AppState;
+        var appState              = _settingsService.MonitorState.AppState;
         var quotaKey              = AppConstants.GetQuotaDayKey();
         var isTodayQuota          = appState.TodayApiDate == quotaKey;
         var actualUnits           = isTodayQuota ? appState.TodayApiUnits             : 0;
@@ -142,7 +139,7 @@ public partial class MainWindow : System.Windows.Window
     /// <summary>API使用量の推移グラフを更新する</summary>
     private void UpdateReportApiUsageChart(ReportHistory history)
     {
-        var series = ReportStatsHelper.BuildApiUsageSeries(SettingsService.Instance.MonitorState.AppState, history.ApiUsage);
+        var series = ReportStatsHelper.BuildApiUsageSeries(_settingsService.MonitorState.AppState, history.ApiUsage);
         ReportApiUsageChart.SetData(series, ApiQuotaHelper.DailyLimit);
     }
 

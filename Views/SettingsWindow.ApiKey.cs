@@ -19,7 +19,7 @@ public partial class SettingsWindow : Window
     /// <summary>APIキー欄が今マスク表示（保存済み）中かどうか。true＝マスク表示中（＝「変更」ボタン）、false＝編集中（＝「保存」ボタン）。</summary>
     private bool _apiKeySaved;
 
-    private void SaveApiKey_Click(object sender, RoutedEventArgs e)
+    private void SaveApiKey_Click(object sender, RoutedEventArgs eventArgs)
     {
         var isSummaryKeySlot = _selectedApiKeySlotIndex == 1;
 
@@ -47,14 +47,12 @@ public partial class SettingsWindow : Window
 
         if (isSummaryKeySlot)
         {
-            GeminiApiKeyService.Save(SettingsService.Instance.ConfDir, key);
+            GeminiApiKeyService.Save(_settingsService.ConfDir, key);
             AppLogger.Log(string.IsNullOrEmpty(key) ? LogMsg.GeminiApiKeyChanged : LogMsg.GeminiApiKeySaved);
         }
         else
         {
-            SettingsService.Instance.Settings.ApiKey = key;
-            ApiKeyService.Save(SettingsService.Instance.ConfDir, key);
-            SettingsService.Instance.SaveSettings();
+            SettingsChangeService.SaveApiKey(key, _settingsService);
             AppLogger.Log(string.IsNullOrEmpty(key) ? LogMsg.ApiKeyChanged : LogMsg.ApiKeySaved);
         }
         UpdateApiKeyState(true);
@@ -86,9 +84,9 @@ public partial class SettingsWindow : Window
         else       MainWindow.SetDynamicBrush(SaveApiKeyButton, Button.ForegroundProperty, "TextOnColorBrush");
     }
 
-    private void ApiKeyLink_Click(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    private void ApiKeyLink_Click(object sender, System.Windows.Navigation.RequestNavigateEventArgs eventArgs)
     {
-        BrowserLaunchHelper.OpenUrl(e.Uri.AbsoluteUri); e.Handled = true;
+        BrowserLaunchHelper.OpenUrl(eventArgs.Uri.AbsoluteUri); eventArgs.Handled = true;
     }
 
     // ===== APIキースロット管理 =====
@@ -104,7 +102,7 @@ public partial class SettingsWindow : Window
         _loadingSettings = false;
     }
 
-    private void ApiKeySlotComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void ApiKeySlotComboBox_SelectionChanged(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         var idx = ApiKeySlotComboBox.SelectedIndex;
@@ -113,11 +111,11 @@ public partial class SettingsWindow : Window
 
         if (idx == 1)
         {
-            _actualApiKey = GeminiApiKeyService.Load(SettingsService.Instance.ConfDir) ?? string.Empty;
+            _actualApiKey = GeminiApiKeyService.Load(_settingsService.ConfDir) ?? string.Empty;
         }
         else
         {
-            _actualApiKey = SettingsService.Instance.Settings.ApiKey;
+            _actualApiKey = _settingsService.Settings.ApiKey;
         }
         UpdateApiKeyState(!string.IsNullOrEmpty(_actualApiKey));
     }

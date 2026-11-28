@@ -23,14 +23,24 @@ public partial class SettingsWindow : Window
     /// <summary>設定画面を開いた時点の拡大率。閉じた時にこの値と比較し、変化していればメイン画面へ反映する。</summary>
     private readonly int _scalePercentAtOpen;
 
-    public SettingsWindow(Window owner)
+    private readonly SettingsService _settingsService;
+    private readonly MonitorService  _monitorService;
+    private readonly LoggerService   _loggerService;
+    private readonly PluginBridge    _pluginBridge;
+
+    public SettingsWindow(Window owner, SettingsService settingsService, MonitorService monitorService,
+        LoggerService loggerService, PluginBridge pluginBridge)
     {
+        _settingsService = settingsService;
+        _monitorService  = monitorService;
+        _loggerService   = loggerService;
+        _pluginBridge    = pluginBridge;
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         Owner   = owner;
         WindowCornerHelper.ApplyOnLoaded(this);
 
-        _scalePercentAtOpen = SettingsService.Instance.Settings.WindowScalePercent;
+        _scalePercentAtOpen = _settingsService.Settings.WindowScalePercent;
 
         LoadSettings();
         SelectCategory(CategoryNavBasic);
@@ -38,9 +48,9 @@ public partial class SettingsWindow : Window
         Closed += SettingsWindow_Closed;
     }
 
-    private void SettingsWindow_Closed(object? sender, EventArgs e)
+    private void SettingsWindow_Closed(object? sender, EventArgs eventArgs)
     {
-        if (SettingsService.Instance.Settings.WindowScalePercent != _scalePercentAtOpen
+        if (_settingsService.Settings.WindowScalePercent != _scalePercentAtOpen
             && Owner is MainWindow mainWindow)
         {
             mainWindow.ApplyWindowScaleChange();
@@ -49,19 +59,19 @@ public partial class SettingsWindow : Window
 
     // ===== タイトルバー =====
 
-    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.DragMoveOnPress(this, e);
+    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.DragMoveOnPress(this, eventArgs);
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+    private void CloseButton_Click(object sender, RoutedEventArgs eventArgs) => Close();
 
-    private void SettingsWindow_KeyDown(object sender, KeyEventArgs e)
+    private void SettingsWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) Close();
+        if (eventArgs.Key == Key.Escape) Close();
     }
 
     // ===== カテゴリナビゲーション（縦） =====
 
-    private Dictionary<object, UIElement> CategoryPages => new()
+    private Dictionary<object, UIElement> BuildCategoryPages() => new()
     {
         [CategoryNavBasic]        = CategoryPageBasic,
         [CategoryNavDisplay]      = CategoryPageDisplay,
@@ -72,7 +82,7 @@ public partial class SettingsWindow : Window
         [CategoryNavAbout]        = CategoryPageAbout,
     };
 
-    private Dictionary<object, string> CategoryNames => new()
+    private Dictionary<object, string> BuildCategoryNames() => new()
     {
         [CategoryNavBasic]        = "基本設定",
         [CategoryNavDisplay]      = "デザイン",
@@ -83,12 +93,12 @@ public partial class SettingsWindow : Window
         [CategoryNavAbout]        = "ABOUT",
     };
 
-    private void CategoryNav_Click(object sender, MouseButtonEventArgs e) => SelectCategory(sender);
+    private void CategoryNav_Click(object sender, MouseButtonEventArgs eventArgs) => SelectCategory(sender);
 
     private void SelectCategory(object sender)
     {
-        var pages = CategoryPages;
-        var names = CategoryNames;
+        var pages = BuildCategoryPages();
+        var names = BuildCategoryNames();
 
         if (names.TryGetValue(sender, out var categoryName))
             AppLogger.Log(LogMsg.SettingsSubNavSwitched, null, categoryName);
@@ -122,7 +132,7 @@ public partial class SettingsWindow : Window
 
     private void LoadSettings()
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
 
         InitApiKeySlotComboBox();
         InitNotificationSoundSetComboBox();
@@ -187,9 +197,7 @@ public partial class SettingsWindow : Window
     {
         if (_loadingSettings) return;
         var enabled = toggle.IsChecked == true;
-        assign(SettingsService.Instance.Settings, enabled);
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(logMessage, null, AppLogger.OnOffText(enabled));
+        SettingsChangeService.Apply(_settingsService, settings => assign(settings, enabled), logMessage, AppLogger.OnOffText(enabled));
         afterApplied?.Invoke(enabled);
     }
 
@@ -200,62 +208,46 @@ public partial class SettingsWindow : Window
         control.Opacity   = isEnabled ? 1.0 : AppConstants.DisabledControlOpacity;
     }
 
-    private void NoCategoryModeToggle_Changed(object sender, RoutedEventArgs e)
+    private void NoCategoryModeToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(NoCategoryModeToggle, (settings, enabled) => settings.NoCategoryMode = enabled, LogMsg.SettingNoCategoryMode);
 
-    private void NotificationToggle_Changed(object sender, RoutedEventArgs e)
+    private void NotificationToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(NotificationToggle, (settings, enabled) => settings.ShowDesktopNotification = enabled, LogMsg.SettingDesktopNotification,
             enabled => SetControlEnabled(ToastStyleComboBox, enabled));
 
-    private void ToastStyleComboBox_Changed(object sender, SelectionChangedEventArgs e)
+    private void ToastStyleComboBox_Changed(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         if (ToastStyleComboBox.SelectedItem is not ComboBoxItem item) return;
         if (Enum.TryParse<YTNotifier.Models.ToastStyle>(item.Tag?.ToString(), out var style))
         {
-            SettingsService.Instance.Settings.ToastStyle = style;
-            SettingsService.Instance.MarkDirty();
-            AppLogger.Log(LogMsg.SettingToastStyle, null, item.Content?.ToString() ?? style.ToString());
+            SettingsChangeService.Apply(_settingsService, settings => settings.ToastStyle = style,
+                LogMsg.SettingToastStyle, item.Content?.ToString() ?? style.ToString());
         }
     }
 
-    private void NotificationSoundToggle_Changed(object sender, RoutedEventArgs e)
+    private void NotificationSoundToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(NotificationSoundToggle, (settings, enabled) => settings.NotificationSound = enabled, LogMsg.SettingNotificationSound,
             enabled => SetControlEnabled(NotificationSoundSetComboBox, enabled));
 
-    private void FlashTaskbarToggle_Changed(object sender, RoutedEventArgs e)
+    private void FlashTaskbarToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(FlashTaskbarToggle, (settings, enabled) => settings.FlashTaskbar = enabled, LogMsg.SettingFlashTaskbar);
 
-    private void TrayToggle_Changed(object sender, RoutedEventArgs e)
+    private void TrayToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(TrayToggle, (settings, enabled) => settings.MinimizeToTray = enabled, LogMsg.SettingMinimizeToTray);
 
-    private void StartupToggle_Changed(object sender, RoutedEventArgs e)
+    private void StartupToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(StartupToggle, (settings, enabled) => settings.StartWithWindows = enabled, LogMsg.SettingStartWithWindows,
-            enabled => SetStartup(enabled));
-
-    private const string StartupRegistryKey = "YTNotifier";
-
-    private static void SetStartup(bool enable)
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true);
-            if (key == null) return;
-            var exe = Environment.ProcessPath ?? System.Reflection.Assembly.GetExecutingAssembly().Location;
-            if (enable) key.SetValue(StartupRegistryKey, $"\"{exe}\"");
-            else        key.DeleteValue(StartupRegistryKey, false);
-        }
-        catch (Exception ex) { AppLogger.Log(LogMsg.StartupRegistrationFailed, null, ex.Message); }
-    }
+            enabled => StartupRegistrationService.SetEnabled(enabled));
 
     // ===== チェック間隔 =====
-    private void IntervalComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void IntervalComboBox_SelectionChanged(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         if (IntervalComboBox.SelectedItem is not ComboBoxItem item) return;
         if (!int.TryParse(item.Tag?.ToString(), out var minutes)) return;
 
-        var channels = SettingsService.Instance.Channels.GetChannelsSnapshot();
+        var channels = _settingsService.Channels.GetChannelsSnapshot();
         var (safe, recommended) = ApiQuotaHelper.ValidateInterval(minutes, channels);
         if (!safe)
         {
@@ -263,35 +255,29 @@ public partial class SettingsWindow : Window
             if (recItem != null && recItem != item)
             {
                 IntervalComboBox.SelectedItem = recItem;
-                ConfirmDialog.Show(this, "API クォータ超過防止", $"チャンネル数 {channels.Count} 件では {minutes} 分間隔だと\n1日のAPIクォータ(10,000ユニット)を超過します。\n\n自動的に {recommended} 分間隔に調整しました。", "OK", showCancel: false);
+                ConfirmDialog.Show(this, "API クォータ超過防止", $"チャンネル数 {channels.Count} 件では {minutes} 分間隔だと\n1日のAPIクォータ({ApiQuotaHelper.DailyLimit:N0}ユニット)を超過します。\n\n自動的に {recommended} 分間隔に調整しました。", "OK", showCancel: false);
                 return;
             }
         }
 
-        SettingsService.Instance.Settings.CheckIntervalMinutes = minutes;
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(LogMsg.SettingCheckInterval, null, minutes);
-        MonitorService.Instance.ResetNormalChannels(minutes);
-        MonitorService.Instance.RestartWithNewInterval();
+        SettingsChangeService.ChangeCheckInterval(minutes, _settingsService, _monitorService, LogMsg.SettingCheckInterval);
         UpdateIntervalAvailability();
     }
 
     // ===== 拡大率 =====
-    private void WindowScaleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void WindowScaleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         if (WindowScaleComboBox.SelectedItem is not ComboBoxItem item) return;
         if (!int.TryParse(item.Tag?.ToString(), out var percent)) return;
 
-        SettingsService.Instance.Settings.WindowScalePercent = percent;
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(LogMsg.SettingWindowScale, null, percent);
+        SettingsChangeService.Apply(_settingsService, settings => settings.WindowScalePercent = percent, LogMsg.SettingWindowScale, percent);
     }
 
     // ===== 通知テスト =====
-    private void TestNotification_Click(object sender, RoutedEventArgs e)
+    private void TestNotification_Click(object sender, RoutedEventArgs eventArgs)
     {
-        try   { MonitorService.Instance.SendTestNotification(); }
+        try   { _monitorService.SendTestNotification(); }
         catch (Exception ex) { AppLogger.Log(LogMsg.TestNotifyFailed, null, ex.Message); }
     }
 
@@ -307,7 +293,7 @@ public partial class SettingsWindow : Window
         foreach (var setName in NotificationService.GetAvailableSoundSets())
             NotificationSoundSetComboBox.Items.Add(setName);
 
-        var current = SettingsService.Instance.Settings.NotificationSoundSet;
+        var current = _settingsService.Settings.NotificationSoundSet;
         var target = string.IsNullOrEmpty(current) || !NotificationSoundSetComboBox.Items.Contains(current)
             ? DefaultSoundSetLabel
             : current;
@@ -315,14 +301,12 @@ public partial class SettingsWindow : Window
         _loadingSettings = false;
     }
 
-    private void NotificationSoundSetComboBox_Changed(object sender, SelectionChangedEventArgs e)
+    private void NotificationSoundSetComboBox_Changed(object sender, SelectionChangedEventArgs eventArgs)
     {
         if (_loadingSettings) return;
         var selected = NotificationSoundSetComboBox.SelectedItem as string ?? DefaultSoundSetLabel;
         var value = selected == DefaultSoundSetLabel ? string.Empty : selected;
-        SettingsService.Instance.Settings.NotificationSoundSet = value;
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(LogMsg.SettingNotificationSoundSet, null, selected);
+        SettingsChangeService.Apply(_settingsService, settings => settings.NotificationSoundSet = value, LogMsg.SettingNotificationSoundSet, selected);
     }
 
     // ===== チェック間隔の選択肢の有効・無効 =====
@@ -331,7 +315,7 @@ public partial class SettingsWindow : Window
     {
         try
         {
-            var channels = SettingsService.Instance.Channels.GetChannelsSnapshot();
+            var channels = _settingsService.Channels.GetChannelsSnapshot();
             UpdateIntervalComboBoxItems(channels, channels.Count);
         }
         catch (Exception ex) { AppLogger.Log(LogMsg.UiUpdateFailed, null, nameof(UpdateIntervalAvailability), ex.Message); }
@@ -344,7 +328,7 @@ public partial class SettingsWindow : Window
         {
             if (item.Tag is string tagStr && int.TryParse(tagStr, out int mins))
             {
-                var cost = ApiQuotaHelper.EstimateDailyUnitsForChannels(mins, channels);
+                var cost = ApiQuotaHelper.EstimateTotalDailyUnits(mins, channels);
                 var over = cost > ApiQuotaHelper.DailyLimit;
                 item.IsEnabled = !over;
                 item.ToolTip   = over ? $"クォータ超過({cost:N0} / {ApiQuotaHelper.DailyLimit:N0} ユニット/日)" : $"{cost:N0} ユニット/日";
@@ -362,11 +346,7 @@ public partial class SettingsWindow : Window
                 _loadingSettings = true;
                 IntervalComboBox.SelectedItem = firstEnabled;
                 _loadingSettings = false;
-                SettingsService.Instance.Settings.CheckIntervalMinutes = newMins;
-                SettingsService.Instance.SaveSettings();
-                MonitorService.Instance.ResetNormalChannels(newMins);
-                MonitorService.Instance.RestartWithNewInterval();
-                AppLogger.Log(LogMsg.QuotaAutoIntervalAdjusted, null, newMins);
+                SettingsChangeService.ChangeCheckInterval(newMins, _settingsService, _monitorService, LogMsg.QuotaAutoIntervalAdjusted);
             }
         }
     }

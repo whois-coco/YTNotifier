@@ -17,13 +17,13 @@ public partial class ReleaseNotesWindow : Window
         NotesViewer.Markdown = markdownBody;
     }
 
-    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.DragMoveOnPress(this, e);
+    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.DragMoveOnPress(this, eventArgs);
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs eventArgs) => Close();
 
-    private void ReleaseNotesWindow_KeyDown(object sender, KeyEventArgs e)
+    private void ReleaseNotesWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) Close();
+        if (eventArgs.Key == Key.Escape) Close();
     }
 }

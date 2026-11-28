@@ -10,7 +10,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -48,20 +47,20 @@ public partial class MainWindow : System.Windows.Window
     // カテゴリIDが未設定、またはそのチャンネル側のカテゴリ一覧（休眠なら DormantCategories、
     // それ以外なら Categories）に存在しない場合は null（未分類）として扱う。
     // 一覧の未分類表示・ドラッグの仲間判定の両方でこの基準を共通で使う。
-    private static string? GetEffectiveCatId(ChannelInfo ch)
+    private string? GetEffectiveCatId(ChannelInfo ch)
     {
         var categories = ch.IsDormant
-            ? SettingsService.Instance.Channels.DormantCategories
-            : SettingsService.Instance.Channels.Categories;
+            ? _settingsService.Channels.DormantCategories
+            : _settingsService.Channels.Categories;
         return categories.Any(cat => cat.CategoryId == ch.CategoryId) ? ch.CategoryId : null;
     }
 
     // ドラッグ時のカテゴリIDを返す（表示モードに関係なく、チャンネルの実効カテゴリIDを返す）
-    private static string? GetDragCatId(ChannelInfo ch)
+    private string? GetDragCatId(ChannelInfo ch)
         => GetEffectiveCatId(ch);
 
     // チャンネルの実効カテゴリIDが、渡されたカテゴリIDと一致するかどうかを判定する
-    private static bool MatchesCatId(ChannelInfo ch, string? catId)
+    private bool MatchesCatId(ChannelInfo ch, string? catId)
         => GetEffectiveCatId(ch) == catId;
 
     private static Border BuildDragHandle(bool compact, bool editMode)
@@ -187,13 +186,7 @@ public partial class MainWindow : System.Windows.Window
         }
 
         // マウス位置に最も近い中心を持つ行のインデックス
-        int best = 0; double bestDist = double.MaxValue;
-        for (int centerIndex = 0; centerIndex < centers.Count; centerIndex++)
-        {
-            double distance = Math.Abs(mouseY - centers[centerIndex]);
-            if (distance < bestDist) { bestDist = distance; best = centerIndex; }
-        }
-        return best;
+        return RowReorderAnimator.FindNearestIndex(centers, mouseY);
     }
 
     // ドラッグ元以外の行を「ドラッグ元が best の位置にいる」ように見せるアニメーション
@@ -208,31 +201,7 @@ public partial class MainWindow : System.Windows.Window
             .Where(b => b.Tag is ChannelInfo ch && MatchesCatId(ch, catId))
             .ToList();
 
-        var srcIdx = rows.IndexOf(_dragSourceRow);
-        if (srcIdx < 0) return;
-
-        var duration = new Duration(TimeSpan.FromMilliseconds(DndReorderAnimDurationMs));
-        double rowH  = _dragSourceRow.ActualHeight + _dragSourceRow.Margin.Bottom;
-
-        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
-        {
-            if (rows[rowIndex] == _dragSourceRow) continue;
-            if (rows[rowIndex].RenderTransform is not TranslateTransform translateTransform)
-            {
-                translateTransform = new TranslateTransform(0, 0);
-                rows[rowIndex].RenderTransform = translateTransform;
-            }
-
-            // srcIdx → best に動いたとき、間にある行を反対方向へずらす
-            double target = 0;
-            if (srcIdx < best && rowIndex > srcIdx && rowIndex <= best) target = -rowH;
-            else if (srcIdx > best && rowIndex >= best && rowIndex < srcIdx) target = rowH;
-
-            if (Math.Abs(translateTransform.Y - target) < 1) continue;
-            translateTransform.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(translateTransform.Y, target, duration)
-                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        }
+        RowReorderAnimator.AnimateRows(rows, _dragSourceRow, best);
     }
 
     // ドロップ確定または キャンセル時に全行リセット
@@ -240,20 +209,15 @@ public partial class MainWindow : System.Windows.Window
     {
         var src   = _dragSourceRow?.Tag as ChannelInfo;
         var catId = src != null ? GetDragCatId(src) : null;
-        foreach (var channelRowBorder in panel.Children.OfType<Border>()
-            .Where(b => b.Tag is ChannelInfo ch && MatchesCatId(ch, catId)))
-        {
-            if (channelRowBorder.RenderTransform is not TranslateTransform translateTransform) continue;
-            // 確定時は即時リセット（アニメーション中の状態でRefreshが走るのを防ぐ）
-            translateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-            translateTransform.Y = 0;
-        }
+        // 確定時は即時リセット（アニメーション中の状態でRefreshが走るのを防ぐ）
+        RowReorderAnimator.ResetRows(panel.Children.OfType<Border>()
+            .Where(b => b.Tag is ChannelInfo ch && MatchesCatId(ch, catId)));
     }
 
     // データを実際に並び替えてリストを再描画
     private void CommitSwap(ChannelInfo srcCh, string? catId, int destRelIdx, StackPanel panel)
     {
-        var channels  = SettingsService.Instance.Channels.GetChannelsSnapshot();
+        var channels  = _settingsService.Channels.GetChannelsSnapshot();
         var isDormant = panel == DormantChannelList;
         var sameCat   = channels
             .Select((c, i) => (c, i))
@@ -270,7 +234,7 @@ public partial class MainWindow : System.Windows.Window
             return;
         }
 
-        SettingsService.Instance.Channels.ReorderChannelInGroup(srcCh, channel => MatchesCatId(channel, catId) && channel.IsDormant == isDormant, srcCatIdx, destRelIdx);
+        _settingsService.Channels.ReorderChannelInGroup(srcCh, channel => MatchesCatId(channel, catId) && channel.IsDormant == isDormant, srcCatIdx, destRelIdx);
 
         // Transform を即時リセットしてから再描画
         ResetRowTransforms(true, panel);
@@ -278,7 +242,7 @@ public partial class MainWindow : System.Windows.Window
         _animDropIndex = -1; _isDragging = false;
 
         // 確定後にデバッグログを削除してリフレッシュ
-        SettingsService.Instance.MarkDirty();
+        _settingsService.MarkDirty();
         AppLogger.Log(LogMsg.ChannelReordered, null, srcCh.ChannelName);
         Action refresh = _currentNav == "Dormant" ? RefreshDormantChannelList : RefreshChannelList;
         Dispatcher.Invoke(refresh, System.Windows.Threading.DispatcherPriority.Render);
@@ -291,18 +255,15 @@ public partial class MainWindow : System.Windows.Window
     /// <summary>カテゴリD&Dのドラッグデータ形式（休眠リスト）</summary>
     private const string DormantCategoryDragFormat = "DormantCategoryDrag";
 
-    /// <summary>ドラッグ＆ドロップの並び替えアニメーション時間（ミリ秒）</summary>
-    private const int DndReorderAnimDurationMs = 150;
-
     private const double DndDropIndicatorHeight = 2;  // 挿入位置を示す線の太さ
     private static readonly Thickness DndDropIndicatorMargin = new(8, 0, 8, 0);
 
-    // カテゴリD&Dを構成するパネル・状態・対象リストの組（チャンネルリスト用と休眠リスト用の2セット）
+    // カテゴリD&Dを構成するパネル・状態・移動処理の組（チャンネルリスト用と休眠リスト用の2セット）
     private sealed class CategoryDndUi
     {
         public required StackPanel Panel;
         public required string DragFormat;
-        public required Func<List<CategoryInfo>> GetCategories;
+        public required Func<string, string?, CategoryInfo?> MoveCategory;
         public required Action Refresh;
         public required Func<bool> IsEditMode;
         public List<(double boundaryY, int childIndex)> Boundaries = new();
@@ -317,7 +278,7 @@ public partial class MainWindow : System.Windows.Window
     {
         Panel         = ChannelList,
         DragFormat    = CategoryDragFormat,
-        GetCategories = () => SettingsService.Instance.Channels.Categories,
+        MoveCategory  = (movingCategoryId, beforeCategoryId) => _settingsService.Channels.MoveCategory(movingCategoryId, beforeCategoryId),
         Refresh       = RefreshChannelList,
         IsEditMode    = () => _editMode,
     };
@@ -326,7 +287,7 @@ public partial class MainWindow : System.Windows.Window
     {
         Panel         = DormantChannelList,
         DragFormat    = DormantCategoryDragFormat,
-        GetCategories = () => SettingsService.Instance.Channels.DormantCategories,
+        MoveCategory  = (movingCategoryId, beforeCategoryId) => _settingsService.Channels.MoveDormantCategory(movingCategoryId, beforeCategoryId),
         Refresh       = RefreshDormantChannelList,
         IsEditMode    = () => _dormantEditMode,
     };
@@ -411,14 +372,14 @@ public partial class MainWindow : System.Windows.Window
         return count;
     }
 
-    private static void CategoryListDragOverCore(CategoryDndUi ui, DragEventArgs e)
+    private static void CategoryListDragOverCore(CategoryDndUi ui, DragEventArgs eventArgs)
     {
         // カテゴリD&Dのみ処理（チャンネルD&DはマウスキャプチャーD&Dに移行）
-        if (!e.Data.GetDataPresent(ui.DragFormat)) { e.Effects = DragDropEffects.None; return; }
+        if (!eventArgs.Data.GetDataPresent(ui.DragFormat)) { eventArgs.Effects = DragDropEffects.None; return; }
 
-        e.Effects = DragDropEffects.Move;
-        var posY = e.GetPosition(ui.Panel).Y;
-        if (ui.Boundaries.Count == 0) { e.Handled = true; return; }
+        eventArgs.Effects = DragDropEffects.Move;
+        var posY = eventArgs.GetPosition(ui.Panel).Y;
+        if (ui.Boundaries.Count == 0) { eventArgs.Handled = true; return; }
 
         int bestIdx = ui.Boundaries[^1].childIndex; double bestDist = double.MaxValue;
         foreach (var (boundaryY, idx) in ui.Boundaries)
@@ -427,48 +388,38 @@ public partial class MainWindow : System.Windows.Window
             if (dist < bestDist) { bestDist = dist; bestIdx = idx; }
         }
         ShowDropIndicatorCore(ui, bestIdx);
-        e.Handled = true;
+        eventArgs.Handled = true;
     }
 
-    private static void CategoryListDropCore(CategoryDndUi ui, DragEventArgs e)
+    private static void CategoryListDropCore(CategoryDndUi ui, DragEventArgs eventArgs)
     {
         HideDropIndicatorCore(ui);
-        if (!e.Data.GetDataPresent(ui.DragFormat)) return;
+        if (!eventArgs.Data.GetDataPresent(ui.DragFormat)) return;
 
-        var catSrcId = e.Data.GetData(ui.DragFormat) as string;
+        var catSrcId = eventArgs.Data.GetData(ui.DragFormat) as string;
         if (string.IsNullOrEmpty(catSrcId)) return;
 
-        var categories = ui.GetCategories();
-        var catSrcIdx  = categories.FindIndex(c => c.CategoryId == catSrcId);
-        if (catSrcIdx < 0) return;
-
-        int dropIdx   = CalcCategoryDropIndexCore(ui, e.GetPosition(ui.Panel).Y);
-        var rows      = ui.Panel.Children.OfType<Border>().Where(b => b != ui.DropIndicator).ToList();
-        int catDstIdx = categories.Count; int scanned = 0;
+        int dropIdx = CalcCategoryDropIndexCore(ui, eventArgs.GetPosition(ui.Panel).Y);
+        var rows    = ui.Panel.Children.OfType<Border>().Where(b => b != ui.DropIndicator).ToList();
+        string? beforeCategoryId = null; int scanned = 0;
 
         foreach (var row in rows)
         {
             if (scanned >= dropIdx && row.Tag is CategoryInfo dropCat)
-            { catDstIdx = categories.FindIndex(c => c.CategoryId == dropCat.CategoryId); break; }
+            { beforeCategoryId = dropCat.CategoryId; break; }
             scanned++;
         }
 
-        if (catDstIdx == catSrcIdx || catDstIdx == catSrcIdx + 1) return;
-        var movingCat = categories[catSrcIdx];
-        categories.RemoveAt(catSrcIdx);
-        if (catDstIdx > catSrcIdx) catDstIdx--;
-        catDstIdx = Math.Max(0, Math.Min(catDstIdx, categories.Count));
-        categories.Insert(catDstIdx, movingCat);
-        for (int categoryIndex = 0; categoryIndex < categories.Count; categoryIndex++) categories[categoryIndex].SortOrder = categoryIndex;
+        var movedCategory = ui.MoveCategory(catSrcId, beforeCategoryId);
+        if (movedCategory == null) return;
 
-        SettingsService.Instance.MarkDirty();
-        AppLogger.Log(LogMsg.CategoryReordered, null, movingCat.CategoryName);
+        AppLogger.Log(LogMsg.CategoryReordered, null, movedCategory.CategoryName);
         ui.Refresh();
-        e.Handled = true;
+        eventArgs.Handled = true;
     }
 
     // ===== カテゴリD&Dイベントハンドラ（チャンネルリスト） =====
-    private void ChannelList_DragOver(object sender, DragEventArgs e) => CategoryListDragOverCore(MainCategoryDnd, e);
+    private void ChannelList_DragOver(object sender, DragEventArgs eventArgs) => CategoryListDragOverCore(MainCategoryDnd, eventArgs);
 
-    private void ChannelList_Drop(object sender, DragEventArgs e)     => CategoryListDropCore(MainCategoryDnd, e);
+    private void ChannelList_Drop(object sender, DragEventArgs eventArgs)     => CategoryListDropCore(MainCategoryDnd, eventArgs);
 }

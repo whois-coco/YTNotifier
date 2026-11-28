@@ -39,46 +39,43 @@ public partial class MainWindow : System.Windows.Window
 
     /// <summary>現在ページを表す文字列（レポートページ）</summary>
     private const string CurrentNavReport        = "Report";
+
+    // 監視ステータス表示のラベル（文字表示とツールチップの両方で使用）
+    private const string StatusLabelRunning       = "監視中";
+    private const string StatusLabelStopped       = "停止中";
+    private const string StatusLabelOffline       = "オフライン";
+    private const string StatusLabelQuotaExceeded = "クォータ超過";
+
     private bool _isOffline             = false;
 
     // ===== 監視ステータス =====
     private void UpdateMonitorStatus(bool isRunning)
     {
-        var quotaUntil   = MonitorService.Instance.QuotaSuspendedUntil;
+        var quotaUntil   = _monitorService.QuotaSuspendedUntil;
         var quotaSuspend = quotaUntil.HasValue;
 
         // クォータ停止中は強制的に停止扱い
         var effectiveRunning = !quotaSuspend && isRunning;
 
-        if (StatusBadge.Template?.FindName("IconRunning", StatusBadge) is Viewbox iconOn)
-            iconOn.Visibility  = (!_isOffline && effectiveRunning) ? Visibility.Visible : Visibility.Collapsed;
-        if (StatusBadge.Template?.FindName("IconStopped", StatusBadge) is Viewbox iconOff)
-            iconOff.Visibility = (!_isOffline && !effectiveRunning) ? Visibility.Visible : Visibility.Collapsed;
-        if (StatusBadge.Template?.FindName("IconOffline", StatusBadge) is Viewbox iconOffline)
-            iconOffline.Visibility = _isOffline ? Visibility.Visible : Visibility.Collapsed;
+        IconRunning.Visibility  = (!_isOffline && effectiveRunning) ? Visibility.Visible : Visibility.Collapsed;
+        IconStopped.Visibility  = (!_isOffline && !effectiveRunning) ? Visibility.Visible : Visibility.Collapsed;
+        IconOffline.Visibility  = _isOffline ? Visibility.Visible : Visibility.Collapsed;
 
-        if (StatusBadge.Template?.FindName("StatusText", StatusBadge) is System.Windows.Controls.TextBlock txt)
-        {
-            txt.Text = _isOffline ? "オフライン"
-                : quotaSuspend ? "クォータ超過"
-                : effectiveRunning ? "監視中" : "停止中";
-            txt.Foreground = _isOffline
-                ? (System.Windows.Media.Brush)Application.Current.Resources["ErrorBrush"]
-                : quotaSuspend
-                    ? (System.Windows.Media.Brush)Application.Current.Resources["WarningBrush"]
-                    : effectiveRunning
-                        ? (System.Windows.Media.Brush)Application.Current.Resources["SuccessBrush"]
-                        : (System.Windows.Media.Brush)Application.Current.Resources["SidebarTextBrush"];
-            txt.Visibility = _sidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
-        }
+        StatusText.Text = _isOffline ? StatusLabelOffline
+            : quotaSuspend ? StatusLabelQuotaExceeded
+            : effectiveRunning ? StatusLabelRunning : StatusLabelStopped;
+        StatusText.Foreground = _isOffline
+            ? (System.Windows.Media.Brush)Application.Current.Resources["ErrorBrush"]
+            : quotaSuspend
+                ? (System.Windows.Media.Brush)Application.Current.Resources["WarningBrush"]
+                : effectiveRunning
+                    ? (System.Windows.Media.Brush)Application.Current.Resources["SuccessBrush"]
+                    : (System.Windows.Media.Brush)Application.Current.Resources["SidebarTextBrush"];
+        StatusText.Visibility = _sidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
 
-        SetDynamicBrush(StatusBadge, Button.BackgroundProperty, "SidebarStatusBgBrush");
-
-        // クォータ停止中はボタンを無効化してトグル操作を封じる
-        StatusBadge.IsEnabled = !quotaSuspend && !_isOffline;
-        StatusBadge.ToolTip   = _isOffline   ? "オフライン"
+        StatusBadge.ToolTip = _isOffline ? StatusLabelOffline
             : quotaSuspend ? $"クォータ超過のため停止中({quotaUntil!.Value:HH:mm} に再開)"
-            : effectiveRunning ? "クリックして監視を停止" : "クリックして監視を開始";
+            : effectiveRunning ? StatusLabelRunning : StatusLabelStopped;
 
         if (_sidebarCollapsed) UpdateToggleIconColor(effectiveRunning);
     }
@@ -101,26 +98,26 @@ public partial class MainWindow : System.Windows.Window
         OfflinePanel.Visibility  = isAvailable ? Visibility.Collapsed : Visibility.Visible;
 
         // 監視ステータスアイコン更新
-        UpdateMonitorStatus(MonitorService.Instance.IsRunning);
+        UpdateMonitorStatus(_monitorService.IsRunning);
 
         if (_isOffline)
         {
-            if (MonitorService.Instance.IsRunning) MonitorService.Instance.Stop();
+            if (_monitorService.IsRunning) _monitorService.Stop();
             AppLogger.Log(LogMsg.NetworkDisconnected);
         }
         else
         {
             AppLogger.Log(LogMsg.NetworkRestored);
-            if (!string.IsNullOrEmpty(SettingsService.Instance.Settings.ApiKey))
+            if (!string.IsNullOrEmpty(_settingsService.Settings.ApiKey))
             {
-                MonitorService.Instance.Start();
+                _monitorService.Start();
                 UpdateMonitorStatus(true);
             }
         }
     }
 
     // ===== サイドバー =====
-    private void SidebarToggle_Click(object sender, RoutedEventArgs e)
+    private void SidebarToggle_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (_sidebarCollapsed) { AppLogger.Log(LogMsg.SidebarToggled, null, AppConstants.LogExpandedText); ExpandSidebar(); }
         else                   { AppLogger.Log(LogMsg.SidebarToggled, null, AppConstants.LogCollapsedText); CollapseSidebar(); }
@@ -132,7 +129,7 @@ public partial class MainWindow : System.Windows.Window
     {
         var scaleFactor = WindowScaleService.GetScaleFactor();
 
-        if (SettingsService.Instance.Settings.CompactMode)
+        if (_settingsService.Settings.CompactMode)
         {
             ContentColumn.Width    = new GridLength(ContentWidthCompact);
             ContentColumn.MinWidth = ContentWidthCompact;
@@ -202,7 +199,7 @@ public partial class MainWindow : System.Windows.Window
         }
     }
 
-    private void Nav_Click(object sender, RoutedEventArgs e)
+    private void Nav_Click(object sender, RoutedEventArgs eventArgs)
     {
         UpdateTitleBar(sender);
 
@@ -210,7 +207,7 @@ public partial class MainWindow : System.Windows.Window
         // （設定ウィンドウをモーダル表示するだけで、メイン画面のページ切り替えは行わない）
         if (sender == NavSettings)
         {
-            new SettingsWindow(this).ShowDialog();
+            new SettingsWindow(this, _settingsService, _monitorService, _loggerService, _pluginBridge).ShowDialog();
             RefreshChannelList();
             RefreshDormantChannelList();
             // チェック間隔の変更で見積りが変わるため、レポート表示中なら再描画する
@@ -250,39 +247,39 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== ナビゲーション・ホットキー =====
-    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs eventArgs)
     {
         if (Keyboard.FocusedElement is TextBox) return;
 
-        switch (e.Key)
+        switch (eventArgs.Key)
         {
-            case Key.D1: e.Handled = true; Nav_Click(NavWatch,    new RoutedEventArgs()); break;
-            case Key.D2: e.Handled = true; Nav_Click(NavDormant,  new RoutedEventArgs()); break;
-            case Key.D3: e.Handled = true; Nav_Click(NavReport,   new RoutedEventArgs()); break;
-            case Key.D4: e.Handled = true; Nav_Click(NavSettings, new RoutedEventArgs()); break;
-            case Key.D5: e.Handled = true; MuteButton_Click(MuteButton, new RoutedEventArgs()); break;
-            case Key.D6: e.Handled = true; CompactModeButton_Click(CompactModeButton, new RoutedEventArgs()); break;
-            case Key.D7: e.Handled = true; PinButton_Click(PinButton, new RoutedEventArgs()); break;
+            case Key.D1: eventArgs.Handled = true; Nav_Click(NavWatch,    new RoutedEventArgs()); break;
+            case Key.D2: eventArgs.Handled = true; Nav_Click(NavDormant,  new RoutedEventArgs()); break;
+            case Key.D3: eventArgs.Handled = true; Nav_Click(NavReport,   new RoutedEventArgs()); break;
+            case Key.D4: eventArgs.Handled = true; Nav_Click(NavSettings, new RoutedEventArgs()); break;
+            case Key.D5: eventArgs.Handled = true; MuteButton_Click(MuteButton, new RoutedEventArgs()); break;
+            case Key.D6: eventArgs.Handled = true; CompactModeButton_Click(CompactModeButton, new RoutedEventArgs()); break;
+            case Key.D7: eventArgs.Handled = true; PinButton_Click(PinButton, new RoutedEventArgs()); break;
         }
     }
 
-    private void NavWatch_RightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void NavWatch_RightClick(object sender, System.Windows.Input.MouseButtonEventArgs eventArgs)
     {
-        e.Handled = true;
+        eventArgs.Handled = true;
         var clearItem = new MenuItem { Header = "🔔 NEWバッジを全て消す" };
         clearItem.Click += (_, _) =>
         {
-            var channels = SettingsService.Instance.Channels.GetChannelsSnapshot().Where(c => c.HasUnread).ToList();
+            var channels = _settingsService.Channels.GetChannelsSnapshot().Where(c => c.HasUnread).ToList();
             foreach (var unreadChannel in channels) unreadChannel.HasUnread = false;
             if (channels.Count > 0)
             {
-                SettingsService.Instance.MarkDirty();
+                _settingsService.MarkDirty();
                 RefreshChannelList();
             }
             AppLogger.Log(LogMsg.CategoryContextClearNew, null, "全チャンネル");
         };
 
-        var hasUnread = SettingsService.Instance.Channels.GetChannelsSnapshot().Any(c => c.HasUnread);
+        var hasUnread = _settingsService.Channels.GetChannelsSnapshot().Any(c => c.HasUnread);
         clearItem.IsEnabled = hasUnread;
         clearItem.Opacity   = hasUnread ? 1.0 : 0.4;
 
@@ -307,18 +304,18 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== タイトルバー =====
-    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.CaptionDragOnPress(this, e);
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.CaptionDragOnPress(this, eventArgs);
 
-    private void TitleBar_Minimize(object sender, RoutedEventArgs e) => WindowState = System.Windows.WindowState.Minimized;
+    private void TitleBar_Minimize(object sender, RoutedEventArgs eventArgs) => WindowState = System.Windows.WindowState.Minimized;
 
-    private void TitleBar_Close(object sender, RoutedEventArgs e) => Close();
+    private void TitleBar_Close(object sender, RoutedEventArgs eventArgs) => Close();
 
     // ===== ミュートボタン =====
-    private void MuteButton_Click(object sender, RoutedEventArgs e)
+    private void MuteButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         _isMuted = !_isMuted;
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
 
         if (_isMuted)
         {
@@ -343,7 +340,7 @@ public partial class MainWindow : System.Windows.Window
 
         AppLogger.Log(LogMsg.SettingMute, null, AppLogger.OnOffText(_isMuted));
         UpdateMuteButton(_isMuted);
-        SettingsService.Instance.MarkDirty();
+        _settingsService.MarkDirty();
     }
 
     private void UpdateMuteButton(bool muted)
@@ -363,9 +360,9 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== コンパクトモードボタン =====
-    private void CompactModeButton_Click(object sender, RoutedEventArgs e)
+    private void CompactModeButton_Click(object sender, RoutedEventArgs eventArgs)
     {
-        var enabled = !SettingsService.Instance.Settings.CompactMode;
+        var enabled = !_settingsService.Settings.CompactMode;
         AppLogger.Log(LogMsg.SettingCompactMode, null, AppLogger.OnOffText(enabled));
         ApplyCompactMode(enabled);
     }
@@ -380,17 +377,9 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== ピンボタン =====
-    private void PinButton_Click(object sender, RoutedEventArgs e)
+    private void PinButton_Click(object sender, RoutedEventArgs eventArgs)
     {
-        var enabled = !SettingsService.Instance.Settings.AlwaysOnTop;
-        Topmost = enabled;
-        SettingsService.Instance.Settings.AlwaysOnTop = enabled;
-        AppLogger.Log(LogMsg.SettingAlwaysOnTop, null, AppLogger.OnOffText(enabled));
-        _loadingSettings = true;
-        AlwaysOnTopToggle.IsChecked = enabled;
-        _loadingSettings = false;
-        UpdatePinButton(enabled);
-        SettingsService.Instance.MarkDirty();
+        SetAlwaysOnTop(!_settingsService.Settings.AlwaysOnTop);
     }
 
     private void UpdatePinButton(bool pinned)
@@ -398,23 +387,6 @@ public partial class MainWindow : System.Windows.Window
         if (PinButton.Template?.FindName("PinIcon", PinButton) is System.Windows.Shapes.Path icon)
             SetDynamicBrush(icon, System.Windows.Shapes.Path.StrokeProperty, pinned ? "ErrorBrush" : "SidebarTextBrush");
         PinButton.ToolTip = pinned ? "常に前面に表示: ON(クリックで解除)" : "常に前面に表示: OFF";
-    }
-
-    private void MonitorToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (MonitorService.Instance.QuotaSuspendedUntil.HasValue) return;
-
-        if (MonitorService.Instance.IsRunning)
-        {
-            AppLogger.Log(LogMsg.MonitorToggleClicked, null, "停止");
-            MonitorService.Instance.Stop();
-        }
-        else
-        {
-            AppLogger.Log(LogMsg.MonitorToggleClicked, null, "開始");
-            LoggerService.Instance.ClearUiLog();
-            MonitorService.Instance.Start();
-        }
     }
 
 }

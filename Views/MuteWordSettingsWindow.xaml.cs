@@ -59,33 +59,36 @@ public partial class MuteWordSettingsWindow : Window
     private const string ChannelDescription        = "ここに追加した単語を含むタイトルの動画は、一覧には表示されますが、このチャンネルでは通知されません。";
     private const string CommonNoticeTextFormat    = "このほか共通ミュートワード({0}件)も適用されます";
 
-    public MuteWordSettingsWindow(Window owner)
+    private readonly SettingsService _settingsService;
+
+    public MuteWordSettingsWindow(Window owner, SettingsService settingsService)
     {
+        _settingsService = settingsService;
         InitializeComponent();
         WindowScaleService.ApplyToNewWindow(this);
         Owner   = owner;
         WindowCornerHelper.ApplyOnLoaded(this);
 
-        _allChannels = SettingsService.Instance.Channels.GetEnabledChannelsSnapshot();
+        _allChannels = _settingsService.Channels.GetEnabledChannelsSnapshot();
 
         SelectCommon();
     }
 
     // ===== タイトルバー =====
 
-    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
-        => WindowTitleBarHelper.DragMoveOnPress(this, e);
+    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs eventArgs)
+        => WindowTitleBarHelper.DragMoveOnPress(this, eventArgs);
 
-    private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+    private void CloseButton_Click(object sender, RoutedEventArgs eventArgs) => Close();
 
-    private void MuteWordSettingsWindow_KeyDown(object sender, KeyEventArgs e)
+    private void MuteWordSettingsWindow_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Escape) Close();
+        if (eventArgs.Key == Key.Escape) Close();
     }
 
     // ===== 左側：共通の固定枠 =====
 
-    private void CommonEntryRow_Click(object sender, MouseButtonEventArgs e) => SelectCommon();
+    private void CommonEntryRow_Click(object sender, MouseButtonEventArgs eventArgs) => SelectCommon();
 
     private void SelectCommon()
     {
@@ -103,7 +106,7 @@ public partial class MuteWordSettingsWindow : Window
 
     // ===== 左側：チャンネル一覧 =====
 
-    private void ChannelSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void ChannelSearchBox_TextChanged(object sender, TextChangedEventArgs eventArgs)
     {
         _channelFilter = ChannelSearchBox.Text.Trim();
         RefreshChannelList();
@@ -301,7 +304,7 @@ public partial class MuteWordSettingsWindow : Window
     /// <summary>選択中の対象の単語を札に表示し、0件表示・お知らせ行・共通の件数札も更新する。</summary>
     private void RefreshMuteWords()
     {
-        var commonWords   = SettingsService.Instance.Settings.MuteWords;
+        var commonWords   = _settingsService.Settings.MuteWords;
         var selectedWords = _selectedChannel?.MuteWords ?? commonWords;
 
         MuteWordsItems.ItemsSource    = selectedWords;
@@ -323,16 +326,16 @@ public partial class MuteWordSettingsWindow : Window
         CommonNoticeRow.Visibility = showCommonNotice ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void ViewCommonLink_Click(object sender, MouseButtonEventArgs e) => SelectCommon();
+    private void ViewCommonLink_Click(object sender, MouseButtonEventArgs eventArgs) => SelectCommon();
 
-    private void AddMuteWord_Click(object sender, RoutedEventArgs e) => AddMuteWord();
+    private void AddMuteWord_Click(object sender, RoutedEventArgs eventArgs) => AddMuteWord();
 
-    private void MuteWordInput_KeyDown(object sender, KeyEventArgs e)
+    private void MuteWordInput_KeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (e.Key == Key.Enter) AddMuteWord();
+        if (eventArgs.Key == Key.Enter) AddMuteWord();
     }
 
-    private void MuteWordInput_TextChanged(object sender, TextChangedEventArgs e)
+    private void MuteWordInput_TextChanged(object sender, TextChangedEventArgs eventArgs)
     {
         if (MuteWordInputPlaceholder != null)
             MuteWordInputPlaceholder.Visibility =
@@ -344,7 +347,7 @@ public partial class MuteWordSettingsWindow : Window
         var word = MuteWordInput.Text.Trim();
         if (string.IsNullOrEmpty(word)) return;
 
-        var selectedWords = _selectedChannel?.MuteWords ?? SettingsService.Instance.Settings.MuteWords;
+        var selectedWords = _selectedChannel?.MuteWords ?? _settingsService.Settings.MuteWords;
         if (selectedWords.Any(w => string.Equals(w, word, StringComparison.OrdinalIgnoreCase)))
         {
             MuteWordInput.Clear();
@@ -353,15 +356,15 @@ public partial class MuteWordSettingsWindow : Window
 
         if (_selectedChannel == null)
         {
-            var settings = SettingsService.Instance.Settings;
+            var settings = _settingsService.Settings;
             settings.MuteWords = settings.MuteWords.Append(word).ToList();
-            SettingsService.Instance.SaveSettings();
+            _settingsService.SaveSettings();
             AppLogger.Log(LogMsg.MuteWordAddedCommon, null, word);
         }
         else
         {
             _selectedChannel.MuteWords = _selectedChannel.MuteWords.Append(word).ToList();
-            SettingsService.Instance.Channels.UpdateChannel(_selectedChannel);
+            _settingsService.Channels.UpdateChannel(_selectedChannel);
             AppLogger.Log(LogMsg.MuteWordAddedChannel, _selectedChannel.ChannelName, word);
             RefreshChannelList();
         }
@@ -370,22 +373,22 @@ public partial class MuteWordSettingsWindow : Window
         RefreshMuteWords();
     }
 
-    private void RemoveMuteWord_Click(object sender, RoutedEventArgs e)
+    private void RemoveMuteWord_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (((Button)sender).Tag is not string word) return;
 
         if (_selectedChannel == null)
         {
-            var settings = SettingsService.Instance.Settings;
+            var settings = _settingsService.Settings;
             settings.MuteWords = settings.MuteWords.Where(w => !string.Equals(w, word, StringComparison.Ordinal)).ToList();
-            SettingsService.Instance.SaveSettings();
+            _settingsService.SaveSettings();
             AppLogger.Log(LogMsg.MuteWordRemovedCommon, null, word);
         }
         else
         {
             _selectedChannel.MuteWords =
                 _selectedChannel.MuteWords.Where(w => !string.Equals(w, word, StringComparison.Ordinal)).ToList();
-            SettingsService.Instance.Channels.UpdateChannel(_selectedChannel);
+            _settingsService.Channels.UpdateChannel(_selectedChannel);
             AppLogger.Log(LogMsg.MuteWordRemovedChannel, _selectedChannel.ChannelName, word);
             RefreshChannelList();
         }

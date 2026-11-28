@@ -91,7 +91,7 @@ public partial class MainWindow : System.Windows.Window
     private Action?       _onNetworkCheckRequested;
 
     // ===== アイコンキャッシュ =====
-    private static BitmapImage? GetCachedIcon(string url, string channelId)
+    private BitmapImage? GetCachedIcon(string url, string channelId)
     {
         if (string.IsNullOrEmpty(url)) return null;
         if (ImageCacheService.TryGetCachedIcon(url, out var cached)) return cached;
@@ -114,12 +114,11 @@ public partial class MainWindow : System.Windows.Window
         return null;
     }
 
-    private static void UpdateIconsInList(string url)
+    private void UpdateIconsInList(string url)
     {
-        if (Application.Current.MainWindow is not MainWindow win) return;
         if (!ImageCacheService.TryGetCachedIcon(url, out var bmp) || bmp == null) return;
 
-        foreach (var list in new[] { win.ChannelList, win.DormantChannelList })
+        foreach (var list in new[] { ChannelList, DormantChannelList })
         {
             foreach (var row in list.Children.OfType<Border>())
             {
@@ -134,9 +133,19 @@ public partial class MainWindow : System.Windows.Window
         }
     }
 
+    // 起動処理で作られた部品（設定画面などの子画面へもそのまま渡す）
+    private readonly SettingsService _settingsService;
+    private readonly MonitorService  _monitorService;
+    private readonly LoggerService   _loggerService;
+    private readonly PluginBridge    _pluginBridge;
+
     // ===== 初期化 =====
-    public MainWindow()
+    public MainWindow(SettingsService settingsService, MonitorService monitorService, LoggerService loggerService, PluginBridge pluginBridge)
     {
+        _settingsService = settingsService;
+        _monitorService  = monitorService;
+        _loggerService   = loggerService;
+        _pluginBridge    = pluginBridge;
         InitializeComponent();
         Loaded       += MainWindow_Loaded;
         Closing      += MainWindow_Closing;
@@ -144,9 +153,9 @@ public partial class MainWindow : System.Windows.Window
         _onStatusChanged  = isRunning => Dispatcher.Invoke(() => UpdateMonitorStatus(isRunning));
         _onChannelUpdated = ()        => Dispatcher.Invoke(RefreshChannelList);
         _onNetworkCheckRequested = () => Dispatcher.InvokeAsync(() => CheckNetworkState());
-        MonitorService.Instance.StatusChanged         += _onStatusChanged;
-        MonitorService.Instance.ChannelUpdated        += _onChannelUpdated;
-        MonitorService.Instance.NetworkCheckRequested += _onNetworkCheckRequested;
+        _monitorService.StatusChanged         += _onStatusChanged;
+        _monitorService.ChannelUpdated        += _onChannelUpdated;
+        _monitorService.NetworkCheckRequested += _onNetworkCheckRequested;
         NotificationService.OpenVideoFromToast = OpenChannelLatestVideoFromToastAsync;
 
         _appliedScaleFactor = WindowScaleService.GetScaleFactor();
@@ -155,7 +164,7 @@ public partial class MainWindow : System.Windows.Window
         WindowScaleService.ApplyPopupScaling(this, _scaleTransform);
     }
 
-    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    private void MainWindow_Loaded(object sender, RoutedEventArgs eventArgs)
     {
         WindowCornerHelper.Apply(this);
         try { LoadSettings(); }
@@ -179,7 +188,7 @@ public partial class MainWindow : System.Windows.Window
         if (MainWindow.IsDebugDllAvailable())
             NavDebugTools.Visibility = Visibility.Visible;
 
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         if (settings.IsMuted)
         {
             _isMuted                    = true;
@@ -274,7 +283,7 @@ public partial class MainWindow : System.Windows.Window
         balloon.BeginAnimation(UIElement.OpacityProperty, fadeOut);
     }
 
-    private void UpdateNotifyCloseBtn_Click(object sender, RoutedEventArgs e)
+    private void UpdateNotifyCloseBtn_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (FindName("UpdateNotifyPopup") is Popup popup)
             popup.IsOpen = false;
@@ -282,7 +291,7 @@ public partial class MainWindow : System.Windows.Window
 
     private async Task CheckPostUpdateReleaseNotesAsync()
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         var lastSeen = settings.LastSeenAppVersion;
         var current  = AppConstants.AppVersion;
 
@@ -301,10 +310,10 @@ public partial class MainWindow : System.Windows.Window
         }
 
         settings.LastSeenAppVersion = current;
-        SettingsService.Instance.SaveSettingsSilent();
+        _settingsService.SaveSettingsSilent();
     }
 
-    private async void UpdateAvailableBtn_Click(object sender, RoutedEventArgs e)
+    private async void UpdateAvailableBtn_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (sender is not Button btn) return;
         btn.IsEnabled = false;
@@ -384,9 +393,9 @@ public partial class MainWindow : System.Windows.Window
     {
         try
         {
-            var initApiKey = SettingsService.Instance.Settings.ApiKey;
+            var initApiKey = _settingsService.Settings.ApiKey;
             if (!string.IsNullOrEmpty(initApiKey))
-                MonitorService.Instance.Start();
+                _monitorService.Start();
             else
             {
                 AppLogger.Log(LogMsg.ApiKeyNotSet);
@@ -397,36 +406,36 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== ウィンドウ管理 =====
-    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    private void MainWindow_StateChanged(object? sender, EventArgs eventArgs)
     {
         ((Border)Content).Margin = WindowState == System.Windows.WindowState.Maximized
             ? WindowContentPadding : new Thickness(0);
     }
 
-    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs eventArgs)
     {
         if (WindowState != System.Windows.WindowState.Minimized)
             SaveWindowBounds();
 
-        if (SettingsService.Instance.Settings.MinimizeToTray)
+        if (_settingsService.Settings.MinimizeToTray)
         {
-            e.Cancel = true;
+            eventArgs.Cancel = true;
             Hide();
             AppLogger.Log(LogMsg.WindowToTray);
         }
         else
         {
-            MonitorService.Instance.StatusChanged         -= _onStatusChanged;
-            MonitorService.Instance.ChannelUpdated        -= _onChannelUpdated;
-            MonitorService.Instance.NetworkCheckRequested -= _onNetworkCheckRequested;
-            MonitorService.Instance.Stop();
+            _monitorService.StatusChanged         -= _onStatusChanged;
+            _monitorService.ChannelUpdated        -= _onChannelUpdated;
+            _monitorService.NetworkCheckRequested -= _onNetworkCheckRequested;
+            _monitorService.Stop();
             Application.Current.Shutdown();
         }
     }
 
     private void RestoreWindowBounds()
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         Width  = settings.WindowWidth  > 0 ? settings.WindowWidth  : CollapsedTotalWidth;
         Height = settings.WindowHeight > 0 ? settings.WindowHeight : Height;
 
@@ -440,9 +449,10 @@ public partial class MainWindow : System.Windows.Window
     /// <summary>指定した位置・サイズが（許容誤差込みで）画面の表示範囲に収まっているかどうか。</summary>
     private static bool IsWithinScreenBounds(double left, double top, double width, double height)
     {
-        return left >= 0 && top >= 0 &&
-               left + width  <= SystemParameters.VirtualScreenWidth  + ScreenBoundsTolerance &&
-               top  + height <= SystemParameters.VirtualScreenHeight + ScreenBoundsTolerance;
+        // 主モニターより左・上のモニターがあると仮想画面の左端・上端は負になるため、0 ではなく仮想画面の端を基準にする
+        return left >= SystemParameters.VirtualScreenLeft && top >= SystemParameters.VirtualScreenTop &&
+               left + width  <= SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth  + ScreenBoundsTolerance &&
+               top  + height <= SystemParameters.VirtualScreenTop  + SystemParameters.VirtualScreenHeight + ScreenBoundsTolerance;
     }
 
     /// <summary>
@@ -462,8 +472,8 @@ public partial class MainWindow : System.Windows.Window
 
         if (!IsWithinScreenBounds(Left, Top, Width, Height))
         {
-            Left = Math.Max(0, Math.Min(Left, SystemParameters.VirtualScreenWidth  - Width));
-            Top  = Math.Max(0, Math.Min(Top,  SystemParameters.VirtualScreenHeight - Height));
+            Left = Math.Max(SystemParameters.VirtualScreenLeft, Math.Min(Left, SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth  - Width));
+            Top  = Math.Max(SystemParameters.VirtualScreenTop,  Math.Min(Top,  SystemParameters.VirtualScreenTop  + SystemParameters.VirtualScreenHeight - Height));
         }
 
         _appliedScaleFactor = newScaleFactor;
@@ -471,20 +481,20 @@ public partial class MainWindow : System.Windows.Window
 
     private void SaveWindowBounds()
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         var windowBounds = new Rect(Left, Top, Width, Height);
         if (windowBounds.Width > 0 && windowBounds.Height > 0)
         {
             settings.WindowWidth = windowBounds.Width; settings.WindowHeight = windowBounds.Height;
             settings.WindowLeft  = windowBounds.Left;  settings.WindowTop    = windowBounds.Top;
         }
-        SettingsService.Instance.SaveSettingsSilent();
+        _settingsService.SaveSettingsSilent();
     }
 
     // ===== 設定読み込み =====
     private void LoadSettings()
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
 
         // サイドバー状態を設定から復元
         if (settings.SidebarCollapsed)
@@ -506,9 +516,9 @@ public partial class MainWindow : System.Windows.Window
         UpdatePinButton(settings.AlwaysOnTop);
 
         // ログ自動削除の起動時処理（UIとは無関係な起動時メンテナンス。設定ウィンドウの有無に関わらず必ず実行する）
-        if (settings.AutoCleanLogs && settings.LogRetentionDays != -1)
+        if (settings.AutoCleanLogs && settings.LogRetentionDays != AppConstants.LogRetentionUnlimitedDays)
         {
-            var (deleted, _) = LoggerService.Instance.CleanOldLogs(settings.LogRetentionDays);
+            var (deleted, _) = _loggerService.CleanOldLogs(settings.LogRetentionDays);
             if (deleted > 0) AppLogger.Log(LogMsg.AutoLogDeleted, null, deleted);
         }
     }

@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using YTNotifier.Constants;
 using YTNotifier.Plugin;
 using YTNotifier.Services;
@@ -51,9 +50,6 @@ public partial class SettingsWindow : Window
     private const double PluginDragHandleWidth  = 20;
     private const double PluginDragHandleFontSize = 14;
 
-    /// <summary>ドラッグ入れ替えアニメーションの時間（ミリ秒）。チャンネル一覧のD&amp;Dと同じ値。</summary>
-    private const int PluginDndReorderAnimDurationMs = 150;
-
     private static readonly Thickness PluginCardMargin    = new(0, 0, 0, 8);
     private static readonly Thickness PluginCardPadding   = new(12, 10, 12, 10);
     private static readonly Thickness PluginMetaMargin    = new(0, 4, 0, 0);
@@ -81,7 +77,7 @@ public partial class SettingsWindow : Window
         _rebuildingPluginSettings = true;
         try
         {
-            var plugins = OrderedPlugins(PluginBridge.Instance.Plugins);
+            var plugins = OrderedPlugins(_pluginBridge.Plugins);
 
             PluginListPanel.Children.Clear();
 
@@ -110,9 +106,9 @@ public partial class SettingsWindow : Window
     /// プラグインを表示・優先順（<see cref="PluginBridge.GetPluginOrder"/>）で並べる。
     /// 記録に無いプラグインは末尾（発見順を保つ安定ソート）。
     /// </summary>
-    private static List<PluginDescriptor> OrderedPlugins(IReadOnlyList<PluginDescriptor> plugins)
+    private List<PluginDescriptor> OrderedPlugins(IReadOnlyList<PluginDescriptor> plugins)
     {
-        var order        = PluginBridge.Instance.GetPluginOrder();
+        var order        = _pluginBridge.GetPluginOrder();
         var rankByFolder = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var orderIndex = 0; orderIndex < order.Count; orderIndex++)
             if (!rankByFolder.ContainsKey(order[orderIndex])) rankByFolder[order[orderIndex]] = orderIndex;
@@ -136,88 +132,16 @@ public partial class SettingsWindow : Window
         Grid.SetColumn(dragHandle, 0);
         headerGrid.Children.Add(dragHandle);
 
-        var enabledCheck = new CheckBox
-        {
-            Content    = descriptor.Name,
-            Style      = (Style)FindResource("ModernCheckBox"),
-            FontSize   = PluginNameFontSize,
-            FontWeight = FontWeights.SemiBold,
-            IsChecked  = PluginBridge.Instance.IsPluginEnabled(descriptor.Folder),
-            Tag        = descriptor.Folder,
-        };
-        MainWindow.SetDynamicBrush(enabledCheck, CheckBox.ForegroundProperty, "TextPrimaryBrush");
-        enabledCheck.Checked   += PluginEnabledCheck_Changed;
-        enabledCheck.Unchecked += PluginEnabledCheck_Changed;
+        var enabledCheck = BuildPluginEnabledCheck(descriptor);
         Grid.SetColumn(enabledCheck, 1);
         headerGrid.Children.Add(enabledCheck);
 
-        var toggleButton = new Button
-        {
-            Style     = (Style)FindResource("IconButton"),
-            Content   = isExpanded ? PluginDetailToggleGlyphExpanded : PluginDetailToggleGlyphCollapsed,
-            ToolTip   = isExpanded ? PluginDetailToggleTipHide : PluginDetailToggleTipShow,
-            Width     = PluginDetailToggleButtonSize,
-            Height    = PluginDetailToggleButtonSize,
-            FontSize  = PluginJobNameFontSize,
-            Tag       = descriptor.Folder,
-        };
-        MainWindow.SetDynamicBrush(toggleButton, Button.ForegroundProperty, "AccentBrush");
-        toggleButton.Click += PluginDetailToggleButton_Click;
+        var toggleButton = BuildPluginDetailToggleButton(descriptor, isExpanded);
         Grid.SetColumn(toggleButton, 2);
         headerGrid.Children.Add(toggleButton);
 
         stack.Children.Add(headerGrid);
-
-        var detailsPanel = new StackPanel
-        {
-            Visibility = isExpanded ? Visibility.Visible : Visibility.Collapsed,
-        };
-
-        var metaParts = new List<string>
-        {
-            $"{PluginMetaFolderLabel}: {descriptor.Folder}",
-        };
-        if (!string.IsNullOrWhiteSpace(descriptor.Version))
-            metaParts.Add($"{PluginMetaVersionLabel}: {descriptor.Version}");
-        metaParts.Add($"{PluginMetaTypeLabel}: {descriptor.Type}");
-        var authorName = string.IsNullOrWhiteSpace(descriptor.Author) ? PluginMetaAuthorFallback : descriptor.Author;
-        metaParts.Add($"{PluginMetaAuthorLabel}: {authorName}");
-
-        var metaText = new TextBlock
-        {
-            Text         = string.Join(PluginMetaSeparator, metaParts),
-            FontSize     = PluginMetaFontSize,
-            Margin       = PluginMetaMargin,
-            TextWrapping = TextWrapping.Wrap,
-        };
-        MainWindow.SetDynamicBrush(metaText, TextBlock.ForegroundProperty, "TextMutedBrush");
-        detailsPanel.Children.Add(metaText);
-
-        var jobsText = new TextBlock
-        {
-            Text         = $"{PluginJobsLabel}: {string.Join(", ", descriptor.Jobs)}",
-            FontSize     = PluginMetaFontSize,
-            Margin       = PluginMetaMargin,
-            TextWrapping = TextWrapping.Wrap,
-        };
-        MainWindow.SetDynamicBrush(jobsText, TextBlock.ForegroundProperty, "TextMutedBrush");
-        detailsPanel.Children.Add(jobsText);
-
-        var contributionLines = BuildContributionLines(descriptor);
-        if (contributionLines.Count > 0)
-        {
-            var contributesText = new TextBlock
-            {
-                Text         = string.Join(Environment.NewLine, contributionLines),
-                FontSize     = PluginMetaFontSize,
-                Margin       = PluginMetaMargin,
-                TextWrapping = TextWrapping.Wrap,
-            };
-            MainWindow.SetDynamicBrush(contributesText, TextBlock.ForegroundProperty, "TextMutedBrush");
-            detailsPanel.Children.Add(contributesText);
-        }
-
-        stack.Children.Add(detailsPanel);
+        stack.Children.Add(BuildPluginDetailsPanel(descriptor, isExpanded));
 
         var card = new Border
         {
@@ -235,16 +159,101 @@ public partial class SettingsWindow : Window
         return card;
     }
 
-    private void PluginEnabledCheck_Changed(object sender, RoutedEventArgs e)
+    // 見出し：プラグイン名つきの有効チェック
+    private CheckBox BuildPluginEnabledCheck(PluginDescriptor descriptor)
+    {
+        var enabledCheck = new CheckBox
+        {
+            Content    = descriptor.Name,
+            Style      = (Style)FindResource("ModernCheckBox"),
+            FontSize   = PluginNameFontSize,
+            FontWeight = FontWeights.SemiBold,
+            IsChecked  = _pluginBridge.IsPluginEnabled(descriptor.Folder),
+            Tag        = descriptor.Folder,
+        };
+        MainWindow.SetDynamicBrush(enabledCheck, CheckBox.ForegroundProperty, "TextPrimaryBrush");
+        enabledCheck.Checked   += PluginEnabledCheck_Changed;
+        enabledCheck.Unchecked += PluginEnabledCheck_Changed;
+        return enabledCheck;
+    }
+
+    // 見出し：詳細の表示／非表示を切り替えるボタン
+    private Button BuildPluginDetailToggleButton(PluginDescriptor descriptor, bool isExpanded)
+    {
+        var toggleButton = new Button
+        {
+            Style     = (Style)FindResource("IconButton"),
+            Content   = isExpanded ? PluginDetailToggleGlyphExpanded : PluginDetailToggleGlyphCollapsed,
+            ToolTip   = isExpanded ? PluginDetailToggleTipHide : PluginDetailToggleTipShow,
+            Width     = PluginDetailToggleButtonSize,
+            Height    = PluginDetailToggleButtonSize,
+            FontSize  = PluginJobNameFontSize,
+            Tag       = descriptor.Folder,
+        };
+        MainWindow.SetDynamicBrush(toggleButton, Button.ForegroundProperty, "AccentBrush");
+        toggleButton.Click += PluginDetailToggleButton_Click;
+        return toggleButton;
+    }
+
+    // 詳細欄（フォルダ・版・種類・製作者／対応する仕事／画面に追加される項目）。折りたたみ中は非表示
+    private static StackPanel BuildPluginDetailsPanel(PluginDescriptor descriptor, bool isExpanded)
+    {
+        var detailsPanel = new StackPanel
+        {
+            Visibility = isExpanded ? Visibility.Visible : Visibility.Collapsed,
+        };
+
+        detailsPanel.Children.Add(BuildPluginDetailText(BuildPluginMetaSummary(descriptor)));
+        detailsPanel.Children.Add(BuildPluginDetailText($"{PluginJobsLabel}: {string.Join(", ", descriptor.Jobs)}"));
+
+        var contributionLines = BuildContributionLines(descriptor);
+        if (contributionLines.Count > 0)
+        {
+            detailsPanel.Children.Add(BuildPluginDetailText(string.Join(Environment.NewLine, contributionLines)));
+        }
+
+        return detailsPanel;
+    }
+
+    // 「フォルダ: …  ・  版: …  ・  種類: …  ・  製作者: …」の1行（版が無ければ省く）
+    private static string BuildPluginMetaSummary(PluginDescriptor descriptor)
+    {
+        var metaParts = new List<string>
+        {
+            $"{PluginMetaFolderLabel}: {descriptor.Folder}",
+        };
+        if (!string.IsNullOrWhiteSpace(descriptor.Version))
+            metaParts.Add($"{PluginMetaVersionLabel}: {descriptor.Version}");
+        metaParts.Add($"{PluginMetaTypeLabel}: {descriptor.Type}");
+        var authorName = string.IsNullOrWhiteSpace(descriptor.Author) ? PluginMetaAuthorFallback : descriptor.Author;
+        metaParts.Add($"{PluginMetaAuthorLabel}: {authorName}");
+        return string.Join(PluginMetaSeparator, metaParts);
+    }
+
+    // 詳細欄の1項目分の文字（小さめ・目立たない色・折り返しあり）
+    private static TextBlock BuildPluginDetailText(string text)
+    {
+        var detailText = new TextBlock
+        {
+            Text         = text,
+            FontSize     = PluginMetaFontSize,
+            Margin       = PluginMetaMargin,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        MainWindow.SetDynamicBrush(detailText, TextBlock.ForegroundProperty, "TextMutedBrush");
+        return detailText;
+    }
+
+    private void PluginEnabledCheck_Changed(object sender, RoutedEventArgs eventArgs)
     {
         if (_rebuildingPluginSettings) return;
         if (sender is not CheckBox check || check.Tag is not string folder) return;
 
-        PluginBridge.Instance.SetPluginEnabled(folder, check.IsChecked == true);
+        _pluginBridge.SetPluginEnabled(folder, check.IsChecked == true);
         RefreshPluginSettings();
     }
 
-    private void PluginDetailToggleButton_Click(object sender, RoutedEventArgs e)
+    private void PluginDetailToggleButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         if (sender is not Button button || button.Tag is not string folder) return;
 
@@ -391,13 +400,7 @@ public partial class SettingsWindow : Window
             cumY += rowH;
         }
 
-        int best = 0; double bestDist = double.MaxValue;
-        for (int centerIndex = 0; centerIndex < centers.Count; centerIndex++)
-        {
-            double distance = Math.Abs(mouseY - centers[centerIndex]);
-            if (distance < bestDist) { bestDist = distance; best = centerIndex; }
-        }
-        return best;
+        return RowReorderAnimator.FindNearestIndex(centers, mouseY);
     }
 
     // ドラッグ元以外の行を「ドラッグ元が best の位置にいる」ように見せるアニメーション
@@ -407,48 +410,20 @@ public partial class SettingsWindow : Window
         _pluginAnimDropIndex = best;
         if (_pluginDragSourceRow == null) return;
 
-        var rows   = PluginListPanel.Children.OfType<Border>().ToList();
-        var srcIdx = rows.IndexOf(_pluginDragSourceRow);
-        if (srcIdx < 0) return;
-
-        var duration = new Duration(TimeSpan.FromMilliseconds(PluginDndReorderAnimDurationMs));
-        double rowH  = _pluginDragSourceRow.ActualHeight + _pluginDragSourceRow.Margin.Bottom;
-
-        for (int rowIndex = 0; rowIndex < rows.Count; rowIndex++)
-        {
-            if (rows[rowIndex] == _pluginDragSourceRow) continue;
-            if (rows[rowIndex].RenderTransform is not TranslateTransform translateTransform)
-            {
-                translateTransform = new TranslateTransform(0, 0);
-                rows[rowIndex].RenderTransform = translateTransform;
-            }
-
-            double target = 0;
-            if (srcIdx < best && rowIndex > srcIdx && rowIndex <= best) target = -rowH;
-            else if (srcIdx > best && rowIndex >= best && rowIndex < srcIdx) target = rowH;
-
-            if (Math.Abs(translateTransform.Y - target) < 1) continue;
-            translateTransform.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(translateTransform.Y, target, duration)
-                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        }
+        var rows = PluginListPanel.Children.OfType<Border>().ToList();
+        RowReorderAnimator.AnimateRows(rows, _pluginDragSourceRow, best);
     }
 
     // ドロップ確定・キャンセルいずれでも全行の Transform をリセット
     private void ResetPluginRowTransforms()
     {
-        foreach (var row in PluginListPanel.Children.OfType<Border>())
-        {
-            if (row.RenderTransform is not TranslateTransform translateTransform) continue;
-            translateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-            translateTransform.Y = 0;
-        }
+        RowReorderAnimator.ResetRows(PluginListPanel.Children.OfType<Border>());
     }
 
     // データを実際に並び替えて conf\plugins.json へ保存し、一覧を再描画
     private void CommitPluginSwap(PluginDescriptor srcDescriptor, int destRelIdx)
     {
-        var ordered = OrderedPlugins(PluginBridge.Instance.Plugins);
+        var ordered = OrderedPlugins(_pluginBridge.Plugins);
         var srcIdx  = ordered.FindIndex(p => p.Folder == srcDescriptor.Folder);
 
         if (srcIdx < 0 || destRelIdx < 0 || destRelIdx == srcIdx)
@@ -468,7 +443,7 @@ public partial class SettingsWindow : Window
         _pluginDragSourceRow = null; _pluginDragSource = null;
         _pluginAnimDropIndex = -1;   _pluginIsDragging  = false;
 
-        PluginBridge.Instance.SetPluginOrder(ordered.Select(p => p.Folder).ToList());
+        _pluginBridge.SetPluginOrder(ordered.Select(p => p.Folder).ToList());
         AppLogger.Log(LogMsg.PluginOrderChanged, null, moving.Name);
         RefreshPluginSettings();
     }

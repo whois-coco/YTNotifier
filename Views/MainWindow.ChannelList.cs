@@ -35,12 +35,15 @@ namespace YTNotifier.Views;
 
 public partial class MainWindow : System.Windows.Window
 {
+    /// <summary>通知に埋め込まれた動画を開いたときに、動作ログへ残す開いた対象の名前</summary>
+    private const string ToastVideoLogLabel = "通知動画";
+
     internal bool _editMode             = false;
     private bool _dormantEditMode       = false;
     private bool _uncategorizedCollapsed         = false;
 
     // ===== 編集モード =====
-    private void EditModeButton_Click(object sender, RoutedEventArgs e)
+    private void EditModeButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         _editMode = !_editMode;
         if (_editMode)
@@ -59,9 +62,9 @@ public partial class MainWindow : System.Windows.Window
         RefreshDormantChannelList();
     }
 
-    private void MuteWordButton_Click(object sender, RoutedEventArgs e)
+    private void MuteWordButton_Click(object sender, RoutedEventArgs eventArgs)
     {
-        new MuteWordSettingsWindow(this).ShowDialog();
+        new MuteWordSettingsWindow(this, _settingsService).ShowDialog();
     }
 
     private static void SetDeleteButtonVisibility(Border row, bool visible)
@@ -165,7 +168,7 @@ public partial class MainWindow : System.Windows.Window
         };
     }
 
-    private void FilterButton_Click(object sender, RoutedEventArgs e)
+    private void FilterButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         FilterButton.ContextMenu ??= BuildChannelFilterMenu();
         FilterButton.ContextMenu.PlacementTarget = FilterButton;
@@ -248,9 +251,9 @@ public partial class MainWindow : System.Windows.Window
     // ===== チャンネル一覧 =====
     internal void RefreshChannelList()
     {
-        var settings   = SettingsService.Instance.Settings;
-        var channels   = SettingsService.Instance.Channels.GetChannelsSnapshot();
-        var categories = SettingsService.Instance.Channels.Categories.OrderBy(c => c.SortOrder);
+        var settings   = _settingsService.Settings;
+        var channels   = _settingsService.Channels.GetChannelsSnapshot();
+        var categories = _settingsService.Channels.Categories.OrderBy(c => c.SortOrder);
 
         ChannelList.Children.Clear();
         var activeCount  = channels.Count(c => !c.IsDormant);
@@ -317,7 +320,7 @@ public partial class MainWindow : System.Windows.Window
 
     internal void UpdateNavWatchBadge()
     {
-        var count = SettingsService.Instance.Channels.GetChannelsSnapshot().Count(c => c.HasUnread);
+        var count = _settingsService.Channels.GetChannelsSnapshot().Count(c => c.HasUnread);
         if (_navWatchUnreadText   != null) _navWatchUnreadText.Text   = count.ToString();
         if (_navWatchCompactText  != null) _navWatchCompactText.Text  = count.ToString();
         if (_navWatchUnreadBadge  != null)
@@ -329,17 +332,17 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== チャンネル操作 =====
-    public static async Task OpenChannelLatestVideoFromToastAsync(ChannelInfo ch, string? toastUrl = null)
+    public async Task OpenChannelLatestVideoFromToastAsync(ChannelInfo ch, string? toastUrl = null)
         => await OpenChannelLatestVideoAsync(ch, toastUrl);
 
-    private static Task OpenChannelLatestVideoAsync(ChannelInfo ch, string? toastUrl = null)
+    private Task OpenChannelLatestVideoAsync(ChannelInfo ch, string? toastUrl = null)
     {
         if (ch.HasUnread)
         {
             ch.HasUnread = false;
-            SettingsService.Instance.Channels.UpdateChannelSilent(ch);
-            SettingsService.Instance.MarkDirty();
-            Application.Current.Dispatcher.Invoke(() => (Application.Current.MainWindow as MainWindow)?.RefreshChannelList());
+            _settingsService.Channels.UpdateChannelSilent(ch);
+            _settingsService.MarkDirty();
+            Application.Current.Dispatcher.Invoke(() => RefreshChannelList());
         }
 
         if (!ch.NotifyVideo && !ch.NotifyShort && !ch.NotifyLive)
@@ -353,7 +356,7 @@ public partial class MainWindow : System.Windows.Window
         if (!string.IsNullOrEmpty(toastUrl))
         {
             BrowserLaunchHelper.OpenUrl(toastUrl);
-            AppLogger.Log(LogMsg.OpenLatestVideo, ch.ChannelName, "通知動画");
+            AppLogger.Log(LogMsg.OpenLatestVideo, ch.ChannelName, ToastVideoLogLabel);
             return Task.CompletedTask;
         }
 
@@ -380,7 +383,7 @@ public partial class MainWindow : System.Windows.Window
         var name = ShowCategoryNameDialog("名称を変更", ch.ChannelName);
         if (name == null) return;
         ch.ChannelName = name;
-        SettingsService.Instance.Channels.UpdateChannel(ch);
+        _settingsService.Channels.UpdateChannel(ch);
         AppLogger.Log(LogMsg.ChannelRenamed, null, name);
         RefreshChannelList();
     }
@@ -390,7 +393,7 @@ public partial class MainWindow : System.Windows.Window
         if (ConfirmDialog.Show(this, "チャンネルを削除", $"「{ch.ChannelName}」を削除しますか？", "削除") != true) return;
         var oldCategoryId = ch.CategoryId;
         var oldIsDormant  = ch.IsDormant;
-        SettingsService.Instance.Channels.RemoveChannel(ch.ChannelId);
+        _settingsService.Channels.RemoveChannel(ch.ChannelId);
         AppLogger.Log(LogMsg.ChannelRemoved, ch.ChannelName);
         RefreshChannelList();
         RefreshDormantChannelList();
@@ -402,37 +405,37 @@ public partial class MainWindow : System.Windows.Window
     private void CheckCategoryAutoDelete(string? categoryId, bool isDormant)
     {
         if (string.IsNullOrEmpty(categoryId)) return;
-        if (SettingsService.Instance.Channels.GetChannelsSnapshot().Any(c => c.CategoryId == categoryId && c.IsDormant == isDormant)) return;
+        if (_settingsService.Channels.GetChannelsSnapshot().Any(c => c.CategoryId == categoryId && c.IsDormant == isDormant)) return;
 
-        var categories = isDormant ? SettingsService.Instance.Channels.DormantCategories : SettingsService.Instance.Channels.Categories;
+        var categories = isDormant ? _settingsService.Channels.DormantCategories : _settingsService.Channels.Categories;
         var cat = categories.FirstOrDefault(c => c.CategoryId == categoryId);
         if (cat == null) return;
 
         if (ConfirmDialog.Show(this, "カテゴリ削除の確認", $"「{cat.CategoryName}」にはチャンネルがなくなりました。カテゴリを削除しますか？", "削除") != true) return;
 
         AppLogger.Log(LogMsg.CategoryDeleted, null, cat.CategoryName);
-        if (isDormant) SettingsService.Instance.Channels.RemoveDormantCategory(cat.CategoryId);
-        else           SettingsService.Instance.Channels.RemoveCategory(cat.CategoryId);
+        if (isDormant) _settingsService.Channels.RemoveDormantCategory(cat.CategoryId);
+        else           _settingsService.Channels.RemoveCategory(cat.CategoryId);
 
         if (isDormant) RefreshDormantChannelList();
         else           RefreshChannelList();
     }
 
-    private static void DeleteChannel_Click(object sender, RoutedEventArgs e)
+    private void DeleteChannel_Click(object sender, RoutedEventArgs eventArgs)
     {
-        e.Handled = true;
+        eventArgs.Handled = true;
         if (sender is not Button btn || btn.Tag is not ChannelInfo ch) return;
-        var mainWindow = Application.Current.Windows.OfType<MainWindow>().FirstOrDefault();
-        mainWindow?.ConfirmAndDeleteChannel(ch);
+        ConfirmAndDeleteChannel(ch);
     }
 
     // ===== チャンネル追加 =====
-    private void AddChannelHeader_Click(object sender, RoutedEventArgs e)
+    private void AddChannelHeader_Click(object sender, RoutedEventArgs eventArgs)
     {
         AppLogger.Log(LogMsg.AddChannelDialogOpened);
         if (_currentNav == "Dormant")
         {
             var dlg = new AddChannelWindow(
+                _settingsService, _monitorService,
                 isDormant: true,
                 onChannelAdded: () =>
                 {
@@ -444,7 +447,7 @@ public partial class MainWindow : System.Windows.Window
         }
         else
         {
-            var dlg = new AddChannelWindow(onChannelAdded: () =>
+            var dlg = new AddChannelWindow(_settingsService, _monitorService, onChannelAdded: () =>
             {
                 Dispatcher.Invoke(RefreshChannelList);
             })
@@ -454,19 +457,21 @@ public partial class MainWindow : System.Windows.Window
     }
 
     // ===== 手動チェック =====
-    private async void ManualCheckButton_Click(object sender, RoutedEventArgs e)
+    private async void ManualCheckButton_Click(object sender, RoutedEventArgs eventArgs)
     {
+        if (!_monitorService.IsManualCheckAllowed()) return;
+
         AppLogger.Log(LogMsg.ManualCheckTriggered);
         InlineCheckButton.IsEnabled = false;
-        Nav_Click(NavWatch, e);
+        Nav_Click(NavWatch, eventArgs);
         try
         {
-            await MonitorService.Instance.ManualCheckAsync();
+            await _monitorService.ManualCheckAsync();
             RefreshChannelList();
         }
         finally
         {
-            InlineCheckButton.IsEnabled = true;
+            InlineCheckButton.IsEnabled = _monitorService.IsManualCheckAllowed();
         }
     }
 }

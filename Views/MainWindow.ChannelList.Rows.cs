@@ -75,6 +75,7 @@ public partial class MainWindow : System.Windows.Window
     private const double RowDeleteIconSize      = 15;  // 削除ボタン内のアイコンの一辺
     private const double RowTrashCanvasSize     = 24;  // ゴミ箱アイコンの Canvas 一辺
     private const double RowTrashStrokeThickness = 2;  // ゴミ箱アイコンの線の太さ
+    private const string RowTrashStrokeBrushKey = "ErrorBrush"; // ゴミ箱アイコンの線の色
     private const double RowKindPillCornerRadius = 3;  // 種別ピルの角丸
     private const double RowKindToggleCornerRadius = 4;// 編集モード：種別トグルの角丸
     private const double RowFavoriteFontSize    = 14;  // お気に入りの★
@@ -93,6 +94,7 @@ public partial class MainWindow : System.Windows.Window
 
     private const string ChannelUnavailableText  = "チャンネルは利用できません"; // BAN／自主削除チャンネルの表示文言（通常・コンパクト共通）
     private const string LatestVideoDeletedText  = "動画は削除されました";       // 表示中動画削除時、および BAN／自主削除時の最新動画欄の文言
+    private const string ChannelNameLinkToolTip  = "クリックしてチャンネルページを開く"; // チャンネル名のツールチップ（通常・コンパクト共通）
 
     // ===== チャンネル行生成（チャンネルリスト・休眠リストで共用） =====
     private UIElement CreateChannelRow(ChannelInfo ch) => CreateChannelRowCore(ch, isDormant: false);
@@ -101,7 +103,35 @@ public partial class MainWindow : System.Windows.Window
     {
         var editMode = isDormant ? _dormantEditMode : _editMode;
         var panel    = isDormant ? DormantChannelList : ChannelList;
-        var compact  = SettingsService.Instance.Settings.CompactMode;
+        var compact  = _settingsService.Settings.CompactMode;
+        var row      = BuildChannelRowBorder(ch, isDormant, compact);
+
+        // 共通: [4px新着帯] + コンテンツ列
+        var outerGrid = new Grid();
+        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowNewBarWidth) });
+        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var newBar = BuildChannelRowNewBar(ch, isDormant);
+
+        if (compact)
+        {
+            AttachCompactRowClick(row, isDormant);
+            var grid = BuildCompactRowGrid(ch, row, editMode, panel);
+            outerGrid.Children.Add(newBar); outerGrid.Children.Add(grid);
+        }
+        else
+        {
+            var grid = BuildNormalRowGrid(ch, row, editMode, panel, isDormant);
+            outerGrid.Children.Add(newBar); outerGrid.Children.Add(grid);
+        }
+
+        row.Child = outerGrid;
+        return row;
+    }
+
+    // チャンネル行の外枠（背景・枠線・マウスを乗せたときの色・右クリックメニュー）
+    private Border BuildChannelRowBorder(ChannelInfo ch, bool isDormant, bool compact)
+    {
         var row = new Border
         {
             Height              = compact ? ChannelRowHeightCompact : ChannelRowHeight,
@@ -125,13 +155,12 @@ public partial class MainWindow : System.Windows.Window
         {
             row.ContextMenu = BuildChannelContextMenu(ch);
         }
+        return row;
+    }
 
-        // 共通: [4px新着帯] + コンテンツ列
-        var outerGrid = new Grid();
-        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowNewBarWidth) });
-        outerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        // 新着帯（休眠リストでは常に非表示）
+    // 新着帯（休眠リストでは常に非表示）
+    private static Border BuildChannelRowNewBar(ChannelInfo ch, bool isDormant)
+    {
         var newBar = new Border
         {
             CornerRadius = new CornerRadius(RowNewBarWidth, 0, 0, RowNewBarWidth),
@@ -140,98 +169,92 @@ public partial class MainWindow : System.Windows.Window
         };
         SetDynamicBrush(newBar, Border.BackgroundProperty, "AccentBrush");
         Grid.SetColumn(newBar, 0);
-
-        if (compact)
-        {
-            row.MouseLeftButtonUp += async (s, e) =>
-            {
-                var nowEditMode = isDormant ? _dormantEditMode : _editMode;
-                if (!nowEditMode && s is Border clickedBorder && clickedBorder.Tag is ChannelInfo clickedChannel && !clickedChannel.State.IsBanned && !clickedChannel.State.LatestVideoDeleted) { e.Handled = true; AppLogger.Log(LogMsg.ChannelRowClicked, null, clickedChannel.ChannelName); await OpenChannelLatestVideoAsync(clickedChannel); }
-            };
-
-            var grid = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = RowContentMarginEdit };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowEditIconColWidth) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowEditNameColWidth) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(grid, 1);
-
-            var handle   = BuildDragHandle(compact: true,  editMode: editMode);
-            var icon     = BuildIconBorderCompact(ch);
-            var nameText = new TextBlock
-            {
-                Text = ch.State.IsBanned ? ChannelUnavailableText : ch.ChannelName, FontSize = RowEditNameFontSize, FontWeight = FontWeights.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = RowNameMargin
-            };
-            SetDynamicBrush(nameText, TextBlock.ForegroundProperty, ch.State.IsBanned ? "TextMutedBrush" : "TextPrimaryBrush");
-            if (!ch.State.IsBanned)
-            {
-                nameText.Cursor = Cursors.Hand;
-                nameText.ToolTip = "クリックしてチャンネルページを開く";
-                nameText.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
-                nameText.MouseLeftButtonUp += (_, e) =>
-                {
-                    e.Handled = true;
-                    AppLogger.Log(LogMsg.ChannelNameClicked, null, ch.ChannelName);
-                    BrowserLaunchHelper.OpenUrl(ch.ChannelUrl);
-                };
-            }
-
-            // 削除ボタン（コンパクト + 編集モードONの時のみ表示）
-            var deleteBtn = BuildCompactDeleteButton(ch);
-            deleteBtn.Visibility = editMode ? Visibility.Visible : Visibility.Collapsed;
-
-            Grid.SetColumn(handle, 0); Grid.SetColumn(icon, 1); Grid.SetColumn(nameText, 2); Grid.SetColumn(deleteBtn, 3);
-            AttachHandleDragEvents(handle, row, ch, panel);
-            grid.Children.Add(handle); grid.Children.Add(icon); grid.Children.Add(nameText); grid.Children.Add(deleteBtn);
-            outerGrid.Children.Add(newBar); outerGrid.Children.Add(grid);
-        }
-        else
-        {
-            var grid = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = RowContentMarginNormal };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowNormalHandleColWidth) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowNormalIconColWidth) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Grid.SetColumn(grid, 1);
-
-            var handle  = BuildDragHandle(compact: false, editMode: editMode);
-            var icon    = BuildIconBorder(ch);
-            var info    = BuildInfoPanelCore(ch, editMode, isDormant);
-            var actions = BuildActionsPanel(ch);
-
-            Grid.SetColumn(handle, 0); Grid.SetColumn(icon, 1); Grid.SetColumn(info, 2); Grid.SetColumn(actions, 3);
-            AttachHandleDragEvents(handle, row, ch, panel);
-            grid.Children.Add(handle); grid.Children.Add(icon); grid.Children.Add(info); grid.Children.Add(actions);
-            outerGrid.Children.Add(newBar); outerGrid.Children.Add(grid);
-        }
-
-        row.Child = outerGrid;
-        return row;
+        return newBar;
     }
 
-    // ゴミ箱アイコンの図形データ（コンパクト用・通常用の削除ボタンで共用）
-    private static readonly string[] TrashIconPathData =
-        { "M10 11v6", "M14 11v6", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M3 6h18", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" };
-
-    private static Canvas BuildTrashIconCanvas()
+    // コンパクト表示：行のクリックで最新動画を開く（編集モード中・BAN／削除済みは開かない）
+    private void AttachCompactRowClick(Border row, bool isDormant)
     {
-        var trashCanvas = new Canvas { Width = RowTrashCanvasSize, Height = RowTrashCanvasSize };
-        foreach (var pathData in TrashIconPathData)
+        row.MouseLeftButtonUp += async (s, e) =>
         {
-            var trashPath = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse(pathData), StrokeThickness = RowTrashStrokeThickness,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round, Fill = Brushes.Transparent
-            };
-            SetDynamicBrush(trashPath, System.Windows.Shapes.Path.StrokeProperty, "ErrorBrush");
-            trashCanvas.Children.Add(trashPath);
-        }
-        return trashCanvas;
+            var nowEditMode = isDormant ? _dormantEditMode : _editMode;
+            if (!nowEditMode && s is Border clickedBorder && clickedBorder.Tag is ChannelInfo clickedChannel && !clickedChannel.State.IsBanned && !clickedChannel.State.LatestVideoDeleted) { e.Handled = true; AppLogger.Log(LogMsg.ChannelRowClicked, null, clickedChannel.ChannelName); await OpenChannelLatestVideoAsync(clickedChannel); }
+        };
     }
+
+    // コンパクト表示のコンテンツ列: [ドラッグハンドル][アイコン][チャンネル名][削除ボタン]
+    private Grid BuildCompactRowGrid(ChannelInfo ch, Border row, bool editMode, StackPanel panel)
+    {
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = RowContentMarginEdit };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowEditIconColWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowEditNameColWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(grid, 1);
+
+        var handle   = BuildDragHandle(compact: true,  editMode: editMode);
+        var icon     = BuildIconBorderCompact(ch);
+        var nameText = new TextBlock
+        {
+            Text = ch.State.IsBanned ? ChannelUnavailableText : ch.ChannelName, FontSize = RowEditNameFontSize, FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = RowNameMargin
+        };
+        SetDynamicBrush(nameText, TextBlock.ForegroundProperty, ch.State.IsBanned ? "TextMutedBrush" : "TextPrimaryBrush");
+        if (!ch.State.IsBanned)
+        {
+            AttachChannelNameLink(nameText, ch);
+        }
+
+        // 削除ボタン（コンパクト + 編集モードONの時のみ表示）
+        var deleteBtn = BuildCompactDeleteButton(ch);
+        deleteBtn.Visibility = editMode ? Visibility.Visible : Visibility.Collapsed;
+
+        Grid.SetColumn(handle, 0); Grid.SetColumn(icon, 1); Grid.SetColumn(nameText, 2); Grid.SetColumn(deleteBtn, 3);
+        AttachHandleDragEvents(handle, row, ch, panel);
+        grid.Children.Add(handle); grid.Children.Add(icon); grid.Children.Add(nameText); grid.Children.Add(deleteBtn);
+        return grid;
+    }
+
+    // 通常表示のコンテンツ列: [ドラッグハンドル][アイコン][情報欄][操作ボタン]
+    private Grid BuildNormalRowGrid(ChannelInfo ch, Border row, bool editMode, StackPanel panel, bool isDormant)
+    {
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = RowContentMarginNormal };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowNormalHandleColWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowNormalIconColWidth) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(grid, 1);
+
+        var handle  = BuildDragHandle(compact: false, editMode: editMode);
+        var icon    = BuildIconBorder(ch);
+        var info    = BuildInfoPanelCore(ch, editMode, isDormant);
+        var actions = BuildActionsPanel(ch);
+
+        Grid.SetColumn(handle, 0); Grid.SetColumn(icon, 1); Grid.SetColumn(info, 2); Grid.SetColumn(actions, 3);
+        AttachHandleDragEvents(handle, row, ch, panel);
+        grid.Children.Add(handle); grid.Children.Add(icon); grid.Children.Add(info); grid.Children.Add(actions);
+        return grid;
+    }
+
+    // チャンネル名をクリックでチャンネルページを開けるようにする（コンパクト用・通常用で共用）
+    private static void AttachChannelNameLink(TextBlock nameText, ChannelInfo channel)
+    {
+        nameText.Cursor = Cursors.Hand;
+        nameText.ToolTip = ChannelNameLinkToolTip;
+        nameText.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
+        nameText.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            AppLogger.Log(LogMsg.ChannelNameClicked, null, channel.ChannelName);
+            BrowserLaunchHelper.OpenUrl(channel.ChannelUrl);
+        };
+    }
+
+    // ゴミ箱アイコン（コンパクト用・通常用の削除ボタンで共用）。線の色はテーマ切り替えに追従する
+    private static Canvas BuildTrashIconCanvas()
+        => TrashIconFactory.BuildFollowingTheme(RowTrashCanvasSize, RowTrashStrokeThickness, RowTrashStrokeBrushKey);
 
     private Button BuildCompactDeleteButton(ChannelInfo ch)
     {
@@ -247,7 +270,7 @@ public partial class MainWindow : System.Windows.Window
         return btn;
     }
 
-    private static Border BuildIconBorderCompact(ChannelInfo ch)
+    private Border BuildIconBorderCompact(ChannelInfo ch)
     {
         var iconBorder = new Border
         {
@@ -268,7 +291,7 @@ public partial class MainWindow : System.Windows.Window
         return iconBorder;
     }
 
-    private static Border BuildIconBorder(ChannelInfo ch)
+    private Border BuildIconBorder(ChannelInfo ch)
     {
         var iconBorder = new Border
         {
@@ -329,15 +352,7 @@ public partial class MainWindow : System.Windows.Window
             VerticalAlignment = VerticalAlignment.Center
         };
         SetDynamicBrush(nameText, TextBlock.ForegroundProperty, "TextPrimaryBrush");
-        nameText.Cursor = Cursors.Hand;
-        nameText.ToolTip = "クリックしてチャンネルページを開く";
-        nameText.PreviewMouseLeftButtonDown += (_, e) => e.Handled = true;
-        nameText.MouseLeftButtonUp += (_, e) =>
-        {
-            e.Handled = true;
-            AppLogger.Log(LogMsg.ChannelNameClicked, null, ch.ChannelName);
-            BrowserLaunchHelper.OpenUrl(ch.ChannelUrl);
-        };
+        AttachChannelNameLink(nameText, ch);
         info.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { nameText } });
 
         if (editMode)
@@ -346,9 +361,13 @@ public partial class MainWindow : System.Windows.Window
             if (!isDormant)
             {
                 var kindRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
-                kindRow.Children.Add(MakeKindToggle("動画",  ch.NotifyVideo, ch.GetEffectiveModeForKind(VideoKind.Video),  VideoKind.Video,  v => { ch.NotifyVideo = v; SettingsService.Instance.Channels.UpdateChannelSilent(ch); SettingsService.Instance.MarkDirty(); AppLogger.Log(LogMsg.KindToggleChanged, ch.ChannelName, "動画",  AppLogger.OnOffText(v)); }));
-                kindRow.Children.Add(MakeKindToggle("Short", ch.NotifyShort, ch.GetEffectiveModeForKind(VideoKind.Short),  VideoKind.Short,  v => { ch.NotifyShort = v; SettingsService.Instance.Channels.UpdateChannelSilent(ch); SettingsService.Instance.MarkDirty(); AppLogger.Log(LogMsg.KindToggleChanged, ch.ChannelName, "Short", AppLogger.OnOffText(v)); }));
-                kindRow.Children.Add(MakeKindToggle("ライブ", ch.NotifyLive,  ch.GetEffectiveModeForKind(VideoKind.Live),   VideoKind.Live,   v => { ch.NotifyLive  = v; SettingsService.Instance.Channels.UpdateChannelSilent(ch); SettingsService.Instance.MarkDirty(); AppLogger.Log(LogMsg.KindToggleChanged, ch.ChannelName, "ライブ", AppLogger.OnOffText(v)); }));
+                // 種類の表示名は種別スロットの表示名（KindSlotKinds と同じ並び）から取る
+                var videoKindLabel = AppConstants.KindSlotLabels[Array.IndexOf(AppConstants.KindSlotKinds, VideoKind.Video)];
+                var shortKindLabel = AppConstants.KindSlotLabels[Array.IndexOf(AppConstants.KindSlotKinds, VideoKind.Short)];
+                var liveKindLabel  = AppConstants.KindSlotLabels[Array.IndexOf(AppConstants.KindSlotKinds, VideoKind.Live)];
+                kindRow.Children.Add(MakeKindToggle(videoKindLabel, ch.NotifyVideo, ch.GetEffectiveModeForKind(VideoKind.Video),  VideoKind.Video,  v => { ch.NotifyVideo = v; SyncKindSlotsEnabled(ch, VideoKind.Video, v); _settingsService.Channels.UpdateChannelSilent(ch); _settingsService.MarkDirty(); AppLogger.Log(LogMsg.KindToggleChanged, ch.ChannelName, videoKindLabel, AppLogger.OnOffText(v)); }));
+                kindRow.Children.Add(MakeKindToggle(shortKindLabel, ch.NotifyShort, ch.GetEffectiveModeForKind(VideoKind.Short),  VideoKind.Short,  v => { ch.NotifyShort = v; SyncKindSlotsEnabled(ch, VideoKind.Short, v); _settingsService.Channels.UpdateChannelSilent(ch); _settingsService.MarkDirty(); AppLogger.Log(LogMsg.KindToggleChanged, ch.ChannelName, shortKindLabel, AppLogger.OnOffText(v)); }));
+                kindRow.Children.Add(MakeKindToggle(liveKindLabel,  ch.NotifyLive,  ch.GetEffectiveModeForKind(VideoKind.Live),   VideoKind.Live,   v => { ch.NotifyLive  = v; SyncKindSlotsEnabled(ch, VideoKind.Live, v); _settingsService.Channels.UpdateChannelSilent(ch); _settingsService.MarkDirty(); AppLogger.Log(LogMsg.KindToggleChanged, ch.ChannelName, liveKindLabel, AppLogger.OnOffText(v)); }));
                 kindRow.Children.Add(MakeFavoriteToggle(ch));
                 info.Children.Add(kindRow);
             }
@@ -365,7 +384,7 @@ public partial class MainWindow : System.Windows.Window
         return info;
     }
 
-    private static UIElement BuildStatusRow(ChannelInfo ch)
+    private UIElement BuildStatusRow(ChannelInfo ch)
     {
         var cardStatus = MonitorService.ResolveCardStatus(ch);
 
@@ -418,7 +437,7 @@ public partial class MainWindow : System.Windows.Window
     }
 
     /// <summary>複数ライブ配信中の札を組み立てる。</summary>
-    private static TextBlock BuildMultipleLiveBullet(ChannelInfo ch, List<PendingVideoEntry> liveEntries)
+    private TextBlock BuildMultipleLiveBullet(ChannelInfo ch, List<PendingVideoEntry> liveEntries)
     {
         var bullet = new TextBlock { Margin = RowBulletMargin, FontSize = RowNameFontSize, Cursor = Cursors.Hand };
         bullet.Text = $"● ライブ配信中 ×{liveEntries.Count}";
@@ -428,14 +447,14 @@ public partial class MainWindow : System.Windows.Window
         {
             e.Handled = true;
             var owner = System.Windows.Window.GetWindow(bullet) as System.Windows.Window;
-            new VideoListPopupWindow(owner!, ch, VideoKind.Live, liveEntries).ShowDialog();
+            new VideoListPopupWindow(owner!, ch, VideoKind.Live, liveEntries, _settingsService, _pluginBridge).ShowDialog();
         };
 
         return bullet;
     }
 
     /// <summary>プレミア公開中の札を組み立てる。</summary>
-    private static TextBlock BuildActivePremiereBullet(ChannelInfo ch, List<PendingVideoEntry> premiereEntries)
+    private TextBlock BuildActivePremiereBullet(ChannelInfo ch, List<PendingVideoEntry> premiereEntries)
     {
         var bullet = new TextBlock { Margin = RowBulletMargin, FontSize = RowNameFontSize, Cursor = Cursors.Hand };
         bullet.Text = premiereEntries.Count == 1 ? "● プレミア公開中" : $"● プレミア公開中 ×{premiereEntries.Count}";
@@ -449,7 +468,7 @@ public partial class MainWindow : System.Windows.Window
             {
                 e.Handled = true;
                 var owner = System.Windows.Window.GetWindow(bullet) as System.Windows.Window;
-                new VideoSummaryPopupWindow(owner!, ch, VideoKind.Premiere, entry.Title, entry.VideoId, allowSummary: false).ShowDialog();
+                new VideoSummaryPopupWindow(owner!, ch, VideoKind.Premiere, entry.Title, entry.VideoId, _settingsService, _pluginBridge, allowSummary: false).ShowDialog();
             };
         }
         else
@@ -458,7 +477,7 @@ public partial class MainWindow : System.Windows.Window
             {
                 e.Handled = true;
                 var owner = System.Windows.Window.GetWindow(bullet) as System.Windows.Window;
-                new VideoListPopupWindow(owner!, ch, VideoKind.Premiere, premiereEntries, allowSummary: false).ShowDialog();
+                new VideoListPopupWindow(owner!, ch, VideoKind.Premiere, premiereEntries, _settingsService, _pluginBridge, allowSummary: false).ShowDialog();
             };
         }
 
@@ -466,7 +485,7 @@ public partial class MainWindow : System.Windows.Window
     }
 
     /// <summary>配信予定の札を組み立てる。</summary>
-    private static TextBlock BuildPendingLiveBullet(ChannelInfo ch, PendingVideoEntry pendingLive)
+    private TextBlock BuildPendingLiveBullet(ChannelInfo ch, PendingVideoEntry pendingLive)
     {
         var bullet = new TextBlock
         {
@@ -482,13 +501,13 @@ public partial class MainWindow : System.Windows.Window
             e.Handled = true;
             var owner = System.Windows.Window.GetWindow(bullet) as System.Windows.Window;
             new VideoSummaryPopupWindow(owner!, ch, VideoKind.Live, pendingLive.Title, pendingLive.VideoId,
-                isPending: true, thumbnailUrl: pendingLive.ThumbnailUrl).ShowDialog();
+                _settingsService, _pluginBridge, isPending: true, thumbnailUrl: pendingLive.ThumbnailUrl).ShowDialog();
         };
         return bullet;
     }
 
     /// <summary>プレミア予定の札を組み立てる。</summary>
-    private static TextBlock BuildPendingPremiereBullet(ChannelInfo ch, PendingVideoEntry pendingPremiere)
+    private TextBlock BuildPendingPremiereBullet(ChannelInfo ch, PendingVideoEntry pendingPremiere)
     {
         var bullet = new TextBlock
         {
@@ -504,13 +523,13 @@ public partial class MainWindow : System.Windows.Window
             e.Handled = true;
             var owner = System.Windows.Window.GetWindow(bullet) as System.Windows.Window;
             new VideoSummaryPopupWindow(owner!, ch, VideoKind.Premiere, pendingPremiere.Title, pendingPremiere.VideoId,
-                allowSummary: false, thumbnailUrl: pendingPremiere.ThumbnailUrl).ShowDialog();
+                _settingsService, _pluginBridge, allowSummary: false, thumbnailUrl: pendingPremiere.ThumbnailUrl).ShowDialog();
         };
         return bullet;
     }
 
     /// <summary>札が1つも出ないときの表示（動画なし・削除済み・最新動画・通知なし）を組み立てる。</summary>
-    private static UIElement BuildStatusFallbackRow(ChannelInfo ch, StackPanel row)
+    private UIElement BuildStatusFallbackRow(ChannelInfo ch, StackPanel row)
     {
         if (ch.State.NoVideosFound)
         {
@@ -540,7 +559,7 @@ public partial class MainWindow : System.Windows.Window
     }
 
     /// <summary>最新動画の札とタイトルの行を組み立てる。</summary>
-    private static UIElement BuildLatestVideoTitleRow(ChannelInfo ch, VideoKind latestKind)
+    private UIElement BuildLatestVideoTitleRow(ChannelInfo ch, VideoKind latestKind)
     {
         var kindLabel = latestKind switch
         {
@@ -594,7 +613,7 @@ public partial class MainWindow : System.Windows.Window
             {
                 e.Handled = true;
                 var owner = System.Windows.Window.GetWindow(titleText) as System.Windows.Window;
-                new VideoSummaryPopupWindow(owner!, ch, kind, fullTitle, videoId, duration,
+                new VideoSummaryPopupWindow(owner!, ch, kind, fullTitle, videoId, _settingsService, _pluginBridge, duration,
                     publishedAt: publishedAt).ShowDialog();
             };
         }
@@ -609,7 +628,7 @@ public partial class MainWindow : System.Windows.Window
         return titleRow;
     }
 
-    private static UIElement BuildLiveStatusPillRow(ChannelInfo ch, PendingVideoEntry entry)
+    private UIElement BuildLiveStatusPillRow(ChannelInfo ch, PendingVideoEntry entry)
     {
         var pill = new Border
         {
@@ -638,7 +657,7 @@ public partial class MainWindow : System.Windows.Window
         {
             e.Handled = true;
             var owner = System.Windows.Window.GetWindow(titleText) as System.Windows.Window;
-            new VideoSummaryPopupWindow(owner!, ch, VideoKind.Live, entry.Title, entry.VideoId).ShowDialog();
+            new VideoSummaryPopupWindow(owner!, ch, VideoKind.Live, entry.Title, entry.VideoId, _settingsService, _pluginBridge).ShowDialog();
         };
 
         // ピルを左固定、タイトルは残り幅いっぱい（水平StackPanelでは無限幅が渡りTextTrimmingが効かないためDockPanelを使用）
@@ -649,7 +668,7 @@ public partial class MainWindow : System.Windows.Window
         return titleRow;
     }
 
-    private static StackPanel BuildActionsPanel(ChannelInfo ch)
+    private StackPanel BuildActionsPanel(ChannelInfo ch)
     {
         var delBtn = new Button
         {
@@ -720,7 +739,7 @@ public partial class MainWindow : System.Windows.Window
     private ChannelContextMenuItems CreateChannelContextMenuItems(ChannelInfo ch)
     {
         var clearItem = new MenuItem { Header = "🔔 NEWバッジを消す" };
-        clearItem.Click += (_, _) => { AppLogger.Log(LogMsg.ChannelContextClearNew, null, ch.ChannelName); ch.HasUnread = false; SettingsService.Instance.Channels.UpdateChannelSilent(ch); RefreshChannelList(); };
+        clearItem.Click += (_, _) => { AppLogger.Log(LogMsg.ChannelContextClearNew, null, ch.ChannelName); ch.HasUnread = false; _settingsService.Channels.UpdateChannelSilent(ch); RefreshChannelList(); };
 
         var recentUploadsItem = new MenuItem { Header = "📜 動画一覧" };
         recentUploadsItem.Click += (_, _) => ShowRecentUploadsPopup(ch);
@@ -773,7 +792,7 @@ public partial class MainWindow : System.Windows.Window
             .Take(RecentUploadsMaxEntries)
             .ToList();
         AppLogger.Log(LogMsg.RecentUploadsPopupOpened, null, ch.ChannelName, filteredUploads.Count);
-        new VideoListPopupWindow(this, ch, filteredUploads).ShowDialog();
+        new VideoListPopupWindow(this, ch, filteredUploads, _settingsService, _pluginBridge).ShowDialog();
     }
 
     /// <summary>「最新情報取得」を選んだときの、チャンネルの手動チェック（BAN中は再確認）の実行。</summary>
@@ -786,12 +805,12 @@ public partial class MainWindow : System.Windows.Window
             if (ch.State.IsBanned)
             {
                 AppLogger.Log(LogMsg.ChannelContextBanRecheck, null, ch.ChannelName);
-                await MonitorService.Instance.RecheckBannedChannelAsync(ch);
+                await _monitorService.RecheckBannedChannelAsync(ch);
             }
             else
             {
                 AppLogger.Log(LogMsg.ChannelContextManualCheck, null, ch.ChannelName);
-                await MonitorService.Instance.ManualCheckChannelAsync(ch);
+                await _monitorService.ManualCheckChannelAsync(ch);
             }
             RefreshChannelList();
         }
@@ -812,8 +831,8 @@ public partial class MainWindow : System.Windows.Window
         if (catName != null)
         {
             var oldCategoryId = ch.CategoryId;
-            var cat = SettingsService.Instance.Channels.AddCategory(catName);
-            SettingsService.Instance.Channels.SetChannelCategory(ch.ChannelId, cat.CategoryId);
+            var cat = _settingsService.Channels.AddCategory(catName);
+            _settingsService.Channels.SetChannelCategory(ch.ChannelId, cat.CategoryId);
             AppLogger.Log(LogMsg.ChannelMovedToCategory, null, ch.ChannelName, catName);
             RefreshChannelList();
             CheckCategoryAutoDelete(oldCategoryId, false);
@@ -824,19 +843,24 @@ public partial class MainWindow : System.Windows.Window
     private void OpenChannelDetailDialog(ChannelInfo ch)
     {
         AppLogger.Log(LogMsg.ChannelContextOpenDetail, null, ch.ChannelName);
-        var win = new ChannelDetailWindow(ch, this);
+        var win = new ChannelDetailWindow(ch, this, _settingsService, _monitorService);
         if (win.ShowDialog() == true) { RefreshChannelList(); }
     }
 
-    /// <summary>「最新情報取得」の有効・無効を、API使用量と停止状態から決める。</summary>
-    private static void UpdateManualCheckAvailability(MenuItem manualCheckItem)
+    /// <summary>
+    /// 指定チャンネルの時間指定スロットのうち、種別が一致するものの有効・無効を指定値にそろえる。
+    /// チャンネル詳細ダイアログと同じく、種別のON/OFFとその種別のスロットの有効・無効を常に一致させるため。
+    /// </summary>
+    private static void SyncKindSlotsEnabled(ChannelInfo ch, VideoKind kind, bool enabled)
     {
-        var appState    = SettingsService.Instance.MonitorState.AppState;
-        var quotaKey    = AppConstants.GetQuotaDayKey();
-        var actualUnits = appState.TodayApiDate == quotaKey ? appState.TodayApiUnits : 0;
-        var actualPct   = actualUnits * 100.0 / ApiQuotaHelper.DailyLimit;
-        manualCheckItem.IsEnabled = actualPct <= ApiQuotaHelper.QuotaDisableThresholdPct
-                                    && !MonitorService.Instance.QuotaSuspendedUntil.HasValue;
+        foreach (var slot in ch.FocusSlots.Where(s => s.NotifyKind == kind))
+            slot.IsEnabled = enabled;
+    }
+
+    /// <summary>「最新情報取得」の有効・無効を、API使用量と停止状態から決める。</summary>
+    private void UpdateManualCheckAvailability(MenuItem manualCheckItem)
+    {
+        manualCheckItem.IsEnabled = _monitorService.IsManualCheckAllowed();
     }
 
     /// <summary>BAN中のチャンネルの右クリックメニューで、項目の表示・非表示を切り替える。</summary>
@@ -877,7 +901,7 @@ public partial class MainWindow : System.Windows.Window
     private void PopulateMoveToCategoryMenu(ChannelInfo ch, MenuItem moveToCategoryItem)
     {
         moveToCategoryItem.Items.Clear();
-        var categories = SettingsService.Instance.Channels.Categories;
+        var categories = _settingsService.Channels.Categories;
         foreach (var cat in categories.OrderBy(c => c.SortOrder))
         {
             var item = new MenuItem { Header = cat.CategoryName, Tag = (ch, cat) };
@@ -887,7 +911,7 @@ public partial class MainWindow : System.Windows.Window
                 {
                     var oldCategoryId = targetChannel.CategoryId;
                     AppLogger.Log(LogMsg.ChannelMovedToCategory, null, targetChannel.ChannelName, targetCategory.CategoryName);
-                    SettingsService.Instance.Channels.SetChannelCategory(targetChannel.ChannelId, targetCategory.CategoryId);
+                    _settingsService.Channels.SetChannelCategory(targetChannel.ChannelId, targetCategory.CategoryId);
                     RefreshChannelList();
                     CheckCategoryAutoDelete(oldCategoryId, false);
                 }
@@ -899,7 +923,7 @@ public partial class MainWindow : System.Windows.Window
         {
             var oldCategoryId = ch.CategoryId;
             AppLogger.Log(LogMsg.ChannelMovedToCategory, null, ch.ChannelName, AppConstants.UncategorizedLabel);
-            SettingsService.Instance.Channels.SetChannelCategory(ch.ChannelId, null);
+            _settingsService.Channels.SetChannelCategory(ch.ChannelId, null);
             RefreshChannelList();
             CheckCategoryAutoDelete(oldCategoryId, false);
         };
@@ -917,7 +941,7 @@ public partial class MainWindow : System.Windows.Window
     };
 
     // ===== 種別トグル =====
-    private static UIElement MakeKindToggle(string label, bool initial,
+    private UIElement MakeKindToggle(string label, bool initial,
         YTNotifier.Models.MonitorMode mode, VideoKind kind,
         Action<bool> onChanged)
     {
@@ -946,7 +970,7 @@ public partial class MainWindow : System.Windows.Window
         bool current = initial;
         border.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (Application.Current.MainWindow is not MainWindow win || !win._editMode) return;
+            if (!_editMode) return;
             e.Handled = true;
             current = !current;
             onChanged(current);
@@ -962,13 +986,10 @@ public partial class MainWindow : System.Windows.Window
             ? (System.Windows.Media.Brush)Application.Current.Resources[KindToggleIconOnBrushKey]
             : (System.Windows.Media.Brush)Application.Current.Resources[KindToggleIconOffBrushKey];
 
-        double canvasSize = kind == VideoKind.Live ? 24 : 22;
-        var (icon, setColor) = KindIconFactory.Build(kind, iconSize: 18, canvasSize: canvasSize);
-        setColor(color);
-        return icon;
+        return KindIconFactory.BuildToggleIcon(kind, color);
     }
 
-    private static UIElement MakeFavoriteToggle(ChannelInfo ch)
+    private UIElement MakeFavoriteToggle(ChannelInfo ch)
     {
         var border = new Border
         {
@@ -978,11 +999,11 @@ public partial class MainWindow : System.Windows.Window
 
         border.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (Application.Current.MainWindow is not MainWindow win || !win._editMode) return;
+            if (!_editMode) return;
             e.Handled = true;
             ch.IsFavorite = !ch.IsFavorite;
-            SettingsService.Instance.Channels.UpdateChannelSilent(ch);
-            SettingsService.Instance.MarkDirty();
+            _settingsService.Channels.UpdateChannelSilent(ch);
+            _settingsService.MarkDirty();
             AppLogger.Log(LogMsg.FavoriteToggleChanged, ch.ChannelName, AppLogger.OnOffText(ch.IsFavorite));
             border.Child = BuildFavoriteIcon(ch.IsFavorite);
         };

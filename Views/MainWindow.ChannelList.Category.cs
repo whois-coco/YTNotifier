@@ -80,7 +80,7 @@ public partial class MainWindow : System.Windows.Window
     // ===== カテゴリ行の共通ヘッダー生成 =====
     private Border CreateGroupHeaderRow(string label, int unreadCount, bool isCollapsed, object tag)
     {
-        var settings = SettingsService.Instance.Settings;
+        var settings = _settingsService.Settings;
         var rowHeight = settings.CompactMode ? CategoryRowHeightCompact : CategoryRowHeight;
         var row = new Border
         {
@@ -170,12 +170,12 @@ public partial class MainWindow : System.Windows.Window
         var clearNewItem = new MenuItem { Header = "🔔 NEWバッジを全て消す" };
         clearNewItem.Click += (_, _) =>
         {
-            var channels = SettingsService.Instance.Channels.GetChannelsSnapshot()
+            var channels = _settingsService.Channels.GetChannelsSnapshot()
                 .Where(c => string.IsNullOrEmpty(c.CategoryId) && c.HasUnread).ToList();
             foreach (var unreadChannel in channels) unreadChannel.HasUnread = false;
             if (channels.Count > 0)
             {
-                SettingsService.Instance.MarkDirty();
+                _settingsService.MarkDirty();
                 RefreshChannelList();
             }
             AppLogger.Log(LogMsg.CategoryContextClearNew, null, AppConstants.UncategorizedLabel);
@@ -185,7 +185,7 @@ public partial class MainWindow : System.Windows.Window
 
         menu.Opened += (_, _) =>
         {
-            var hasUnread = SettingsService.Instance.Channels.GetChannelsSnapshot()
+            var hasUnread = _settingsService.Channels.GetChannelsSnapshot()
                 .Any(c => string.IsNullOrEmpty(c.CategoryId) && c.HasUnread);
             clearNewItem.IsEnabled = hasUnread;
             clearNewItem.Opacity   = hasUnread ? 1.0 : CategoryDimmedOpacity;
@@ -207,7 +207,7 @@ public partial class MainWindow : System.Windows.Window
             AnimateCategoryToggle(cat, cat.IsCollapsed, () =>
             {
                 cat.IsCollapsed = !cat.IsCollapsed;
-                SettingsService.Instance.MarkDirty();
+                _settingsService.MarkDirty();
             });
         };
 
@@ -293,12 +293,12 @@ public partial class MainWindow : System.Windows.Window
         var clearNewItem = new MenuItem { Header = "🔔 NEWバッジを全て消す" };
         clearNewItem.Click += (_, _) =>
         {
-            var channels = SettingsService.Instance.Channels.GetChannelsSnapshot()
+            var channels = _settingsService.Channels.GetChannelsSnapshot()
                 .Where(c => c.CategoryId == cat.CategoryId && c.HasUnread).ToList();
             foreach (var unreadChannel in channels) unreadChannel.HasUnread = false;
             if (channels.Count > 0)
             {
-                SettingsService.Instance.MarkDirty();
+                _settingsService.MarkDirty();
                 RefreshChannelList();
             }
             AppLogger.Log(LogMsg.CategoryContextClearNew, null, cat.CategoryName);
@@ -307,9 +307,8 @@ public partial class MainWindow : System.Windows.Window
         var expandAllItem = new MenuItem { Header = "▼ 全てのカテゴリを展開" };
         expandAllItem.Click += (_, _) =>
         {
-            foreach (var category in SettingsService.Instance.Channels.Categories) category.IsCollapsed = false;
+            _settingsService.Channels.SetAllCategoriesCollapsed(false);
             _uncategorizedCollapsed = false;
-            SettingsService.Instance.MarkDirty();
             AppLogger.Log(LogMsg.CategoryContextExpandAll);
             RefreshChannelList();
         };
@@ -317,9 +316,8 @@ public partial class MainWindow : System.Windows.Window
         var collapseAllItem = new MenuItem { Header = "▶ 全てのカテゴリを閉じる" };
         collapseAllItem.Click += (_, _) =>
         {
-            foreach (var category in SettingsService.Instance.Channels.Categories) category.IsCollapsed = true;
+            _settingsService.Channels.SetAllCategoriesCollapsed(true);
             _uncategorizedCollapsed = true;
-            SettingsService.Instance.MarkDirty();
             AppLogger.Log(LogMsg.CategoryContextCollapseAll);
             RefreshChannelList();
         };
@@ -328,16 +326,16 @@ public partial class MainWindow : System.Windows.Window
         renameItem.Click += (_, _) =>
         {
             var newName = ShowCategoryNameDialog("カテゴリ名を変更", cat.CategoryName);
-            if (newName != null) { AppLogger.Log(LogMsg.CategoryRenamed, null, cat.CategoryName, newName); SettingsService.Instance.Channels.RenameCategory(cat.CategoryId, newName); RefreshChannelList(); }
+            if (newName != null) { AppLogger.Log(LogMsg.CategoryRenamed, null, cat.CategoryName, newName); _settingsService.Channels.RenameCategory(cat.CategoryId, newName); RefreshChannelList(); }
         };
 
         var deleteItem = new MenuItem { Header = "🗑 カテゴリを削除" };
         deleteItem.Click += (_, _) =>
         {
-            if (ConfirmDialog.Show(Application.Current.MainWindow as Window ?? this, "カテゴリ削除", $"「{cat.CategoryName}」を削除しますか？\nチャンネルは未分類に移動されます。", "削除") == true)
+            if (ConfirmDialog.Show(this, "カテゴリ削除", $"「{cat.CategoryName}」を削除しますか？\nチャンネルは未分類に移動されます。", "削除") == true)
             {
                 AppLogger.Log(LogMsg.CategoryDeleted, null, cat.CategoryName);
-                SettingsService.Instance.Channels.RemoveCategory(cat.CategoryId);
+                _settingsService.Channels.RemoveCategory(cat.CategoryId);
                 RefreshChannelList();
             }
         };
@@ -353,7 +351,7 @@ public partial class MainWindow : System.Windows.Window
 
         menu.Opened += (_, _) =>
         {
-            var hasUnread = SettingsService.Instance.Channels.GetChannelsSnapshot()
+            var hasUnread = _settingsService.Channels.GetChannelsSnapshot()
                 .Any(c => c.CategoryId == cat.CategoryId && c.HasUnread);
             clearNewItem.IsEnabled = hasUnread; clearNewItem.Opacity = hasUnread ? 1.0 : CategoryDimmedOpacity;
             expandAllItem.IsEnabled   = true; expandAllItem.Opacity   = 1.0;
@@ -450,13 +448,13 @@ public partial class MainWindow : System.Windows.Window
     }
 
     /// <summary>チャンネル行の本来の高さ（コンパクト設定で変わる）。</summary>
-    private static double GetChannelRowTargetHeight()
-        => SettingsService.Instance.Settings.CompactMode
+    private double GetChannelRowTargetHeight()
+        => _settingsService.Settings.CompactMode
             ? ChannelRowHeightCompact
             : ChannelRowHeight;
 
     /// <summary>チャンネル行群を一括で開閉アニメーションする。最後の行の完了で onCompleted を呼ぶ。</summary>
-    private static void RunCategoryRowsAnimation(List<Border> rows, bool expand, Action onCompleted)
+    private void RunCategoryRowsAnimation(List<Border> rows, bool expand, Action onCompleted)
     {
         var target   = GetChannelRowTargetHeight();
         var duration = TimeSpan.FromMilliseconds(CategoryToggleAnimDurationMs);

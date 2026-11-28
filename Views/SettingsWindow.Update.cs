@@ -8,7 +8,7 @@ namespace YTNotifier.Views;
 // 部分クラス: アップデート確認・適用
 public partial class SettingsWindow : Window
 {
-    private async void ShowReleaseNotes_Click(object sender, RoutedEventArgs e)
+    private async void ShowReleaseNotes_Click(object sender, RoutedEventArgs eventArgs)
     {
         ShowReleaseNotesBtn.IsEnabled = false;
         try
@@ -35,7 +35,7 @@ public partial class SettingsWindow : Window
     private const string DownloadOrVerifyFailedMessage  = "ダウンロードまたは検証に失敗しました。しばらくしてから再度お試しください。";
     private const string ApplyFailedMessageFormat       = "アップデートの適用に失敗しました。\n{0}";
 
-    private async void CheckForUpdateBtn_Click(object sender, RoutedEventArgs e)
+    private async void CheckForUpdateBtn_Click(object sender, RoutedEventArgs eventArgs)
     {
         CheckForUpdateBtn.IsEnabled = false;
         try

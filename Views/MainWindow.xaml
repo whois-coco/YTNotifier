@@ -389,103 +389,86 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition x:Name="StatusBadgeColumn" Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <!-- ステータスバッジ（クリックで監視トグル） -->
-                        <Button x:Name="StatusBadge"
+                        <!-- 状態表示（監視中／停止中／オフライン。操作不可の表示専用） -->
+                        <Border x:Name="StatusBadge"
                                 Grid.Column="0"
                                 Background="{DynamicResource SidebarStatusBgBrush}"
-                                BorderThickness="0"
+                                CornerRadius="3"
                                 Padding="6,4"
                                 Margin="0"
-                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Cursor="Hand"
-                                ToolTip="クリックして監視を開始/停止"
-                                Click="MonitorToggleButton_Click">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="Bd"
-                                            Background="{TemplateBinding Background}"
-                                            CornerRadius="3"
-                                            Padding="{TemplateBinding Padding}">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <!-- 監視中アイコン (Eye) -->
-                                            <Viewbox x:Name="IconRunning" Width="20" Height="20"
-                                                     VerticalAlignment="Center">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
-                                                          Stroke="{DynamicResource SuccessBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
-                                                    <Path Data="M 9 12 A 3 3 0 0 0 15 12 A 3 3 0 0 0 9 12"
-                                                          Stroke="{DynamicResource SuccessBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                </Canvas>
-                                            </Viewbox>
-                                            <!-- 停止中アイコン (EyeClosed) -->
-                                            <Viewbox x:Name="IconStopped" Width="20" Height="20"
-                                                     VerticalAlignment="Center"
-                                                     Visibility="Collapsed">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="m15 18-.722-3.25"
-                                                          Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M2 8a10.645 10.645 0 0 0 20 0"
-                                                          Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="m20 15-1.726-2.05"
-                                                          Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="m4 15 1.726-2.05"
-                                                          Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="m9 18 .722-3.25"
-                                                          Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                </Canvas>
-                                            </Viewbox>
-                                            <!-- オフラインアイコン (WifiOff) -->
-                                            <Viewbox x:Name="IconOffline" Width="20" Height="20"
-                                                     VerticalAlignment="Center"
-                                                     Visibility="Collapsed">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="M2 2l20 20"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M8.5 16.5a5 5 0 0 1 7 0"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M2 8.82a15 15 0 0 1 4.17-2.65"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M10.66 5c4.01-.36 8.14.9 11.34 3.76"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M16.85 11.25a10 10 0 0 1 2.22 1.68"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M5 12.85a10 10 0 0 1 5.17-2.39"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                    <Path Data="M12 20h.01"
-                                                          Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
-                                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                </Canvas>
-                                            </Viewbox>
-                                            <TextBlock x:Name="StatusText"
-                                                       Text="停止中"
-                                                       FontSize="12" FontWeight="Bold"
-                                                       Foreground="{DynamicResource SidebarTextBrush}"
-                                                       VerticalAlignment="Center"
-                                                       Margin="6,0,0,0"
-                                                       Visibility="Collapsed"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <!-- 監視中アイコン (Eye) -->
+                                <Viewbox x:Name="IconRunning" Width="20" Height="20"
+                                         VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
+                                              Stroke="{DynamicResource SuccessBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                        <Path Data="M 9 12 A 3 3 0 0 0 15 12 A 3 3 0 0 0 9 12"
+                                              Stroke="{DynamicResource SuccessBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <!-- 停止中アイコン (EyeClosed) -->
+                                <Viewbox x:Name="IconStopped" Width="20" Height="20"
+                                         VerticalAlignment="Center"
+                                         Visibility="Collapsed">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="m15 18-.722-3.25"
+                                              Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M2 8a10.645 10.645 0 0 0 20 0"
+                                              Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="m20 15-1.726-2.05"
+                                              Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="m4 15 1.726-2.05"
+                                              Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="m9 18 .722-3.25"
+                                              Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <!-- オフラインアイコン (WifiOff) -->
+                                <Viewbox x:Name="IconOffline" Width="20" Height="20"
+                                         VerticalAlignment="Center"
+                                         Visibility="Collapsed">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="M2 2l20 20"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M8.5 16.5a5 5 0 0 1 7 0"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M2 8.82a15 15 0 0 1 4.17-2.65"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M10.66 5c4.01-.36 8.14.9 11.34 3.76"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M16.85 11.25a10 10 0 0 1 2.22 1.68"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M5 12.85a10 10 0 0 1 5.17-2.39"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                        <Path Data="M12 20h.01"
+                                              Stroke="{DynamicResource ErrorBrush}" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock x:Name="StatusText"
+                                           Text="停止中"
+                                           FontSize="12" FontWeight="Bold"
+                                           Foreground="{DynamicResource SidebarTextBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="6,0,0,0"
+                                           Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Border>
 
