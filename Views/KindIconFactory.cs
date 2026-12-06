@@ -10,7 +10,7 @@ using Brushes = System.Windows.Media.Brushes;
 namespace YTNotifier.Views;
 
 /// <summary>動画・Short・ライブの種別アイコン（Lucide 由来）を組み立てる。
-/// チャンネル行・チャンネル追加・チャンネル詳細の3画面で共用する</summary>
+/// チャンネル行・チャンネル追加・チャンネル詳細・動画一覧（新着履歴）の4画面で共用する</summary>
 internal static class KindIconFactory
 {
     // Short: Lucide zap

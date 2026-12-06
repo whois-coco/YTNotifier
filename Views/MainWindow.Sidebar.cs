@@ -40,6 +40,9 @@ public partial class MainWindow : System.Windows.Window
     /// <summary>現在ページを表す文字列（レポートページ）</summary>
     private const string CurrentNavReport        = "Report";
 
+    /// <summary>チャンネル一覧ページのタイトルバー表示名</summary>
+    private const string WatchPageTitle          = "YouTubeCh一覧";
+
     // 監視ステータス表示のラベル（文字表示とツールチップの両方で使用）
     private const string StatusLabelRunning       = "監視中";
     private const string StatusLabelStopped       = "停止中";
@@ -170,7 +173,7 @@ public partial class MainWindow : System.Windows.Window
         if (sender == NavWatch)
         {
             if (logSwitch) AppLogger.Log(LogMsg.NavPageSwitched, null, "チャンネル");
-            TitleText.Text               = "チャンネル一覧";
+            TitleText.Text               = WatchPageTitle;
             TitleIconWatch.Visibility    = Visibility.Visible;
             TitleIconDormant.Visibility  = Visibility.Collapsed;
             TitleIconReport.Visibility   = Visibility.Collapsed;

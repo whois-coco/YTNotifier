@@ -32,6 +32,17 @@
                 </Grid>
             </Border>
 
+            <!-- 種別タブ（動画一覧・新着履歴のみ表示。帯は幅いっぱい、タブの並びは中央寄せ） -->
+            <Border x:Name="KindTabBar" Visibility="Collapsed"
+                    Background="{DynamicResource SurfaceAltBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="0,0,0,1">
+                <StackPanel x:Name="KindTabNav"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            Height="36"/>
+            </Border>
+
             <ScrollViewer x:Name="EntriesScroll" Style="{StaticResource SlimScrollViewer}" MaxHeight="420">
                 <StackPanel x:Name="EntriesPanel" Margin="20,16,20,20"/>
             </ScrollViewer>

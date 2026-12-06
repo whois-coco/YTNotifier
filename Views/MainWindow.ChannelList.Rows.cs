@@ -35,9 +35,6 @@ namespace YTNotifier.Views;
 
 public partial class MainWindow : System.Windows.Window
 {
-    /// <summary>「📜 最新動画一覧」表示時に絞り込む最新投稿件数の上限</summary>
-    private const int RecentUploadsMaxEntries = 25;
-
     /// <summary>「🔄 最新情報取得」の多重実行防止</summary>
     private bool _channelManualCheckInProgress;
 
@@ -789,9 +786,7 @@ public partial class MainWindow : System.Windows.Window
     {
         var filteredUploads = ch.State.RecentUploads
             .Where(v => IsRecentUploadKindEnabled(ch, v.Kind))
-            .Take(RecentUploadsMaxEntries)
             .ToList();
-        AppLogger.Log(LogMsg.RecentUploadsPopupOpened, null, ch.ChannelName, filteredUploads.Count);
         new VideoListPopupWindow(this, ch, filteredUploads, _settingsService, _pluginBridge).ShowDialog();
     }
 

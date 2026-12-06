@@ -42,6 +42,9 @@ public partial class AddChannelWindow : Window
     private const string SearchButtonLabel = "検索";
     private const string AddButtonLabel    = "追加";
 
+    /// <summary>新規カテゴリ作成ダイアログのタイトル（メイン画面の右クリックからの作成と同じ文言）</summary>
+    private const string NewCategoryDialogTitle = "新規カテゴリを作成";
+
     private const string DormantKindMonitoringUnavailableTooltip = "休眠リストでは種別ごとの監視を行わないため設定できません";
 
     private const double KindToggleCornerRadius   = 4;   // 種別トグルの角丸
@@ -117,45 +120,17 @@ public partial class AddChannelWindow : Window
     private void NewCategoryButton_Click(object sender, RoutedEventArgs eventArgs)
     {
         AppLogger.Log(LogMsg.AddChannelNewCategoryPanelOpened);
-        NewCategoryPanel.Visibility = Visibility.Visible;
-        NewCategoryInput.Text       = "";
-        NewCategoryInput.Focus();
+        var categoryName = NameInputDialog.Show(this, NewCategoryDialogTitle);
+        if (categoryName == null) return;
+
+        CreateNewCategory(categoryName);
     }
 
-    private void NewCategoryCancel_Click(object sender, RoutedEventArgs eventArgs)
+    private void CreateNewCategory(string categoryName)
     {
-        NewCategoryPanel.Visibility = Visibility.Collapsed;
-        NewCategoryInput.Text       = "";
-    }
-
-    private void NewCategoryConfirm_Click(object sender, RoutedEventArgs eventArgs)
-    {
-        CreateNewCategory();
-    }
-
-    private void NewCategoryInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs eventArgs)
-    {
-        if (eventArgs.Key == System.Windows.Input.Key.Enter)
-        {
-            CreateNewCategory();
-        }
-        if (eventArgs.Key == System.Windows.Input.Key.Escape)
-        {
-            NewCategoryCancel_Click(sender, eventArgs);
-            eventArgs.Handled = true;
-        }
-    }
-
-    private void CreateNewCategory()
-    {
-        var name = NewCategoryInput.Text.Trim();
-        if (string.IsNullOrEmpty(name)) return;
-
         var svc = _settingsService;
-        var cat = _isDormant ? svc.Channels.AddDormantCategory(name) : svc.Channels.AddCategory(name);
-        AppLogger.Log(LogMsg.CategoryAdded, null, name);
-        NewCategoryPanel.Visibility = Visibility.Collapsed;
-        NewCategoryInput.Text       = "";
+        var cat = _isDormant ? svc.Channels.AddDormantCategory(categoryName) : svc.Channels.AddCategory(categoryName);
+        AppLogger.Log(LogMsg.CategoryAdded, null, categoryName);
 
         PopulateCategoryComboBox();
         var item = CategoryComboBox.Items

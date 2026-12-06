@@ -7,6 +7,7 @@ using YTNotifier.Constants;
 using YTNotifier.Models;
 using YTNotifier.Services;
 using Brush   = System.Windows.Media.Brush;
+using Brushes = System.Windows.Media.Brushes;
 using Cursors = System.Windows.Input.Cursors;
 using Image   = System.Windows.Controls.Image;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
@@ -52,9 +53,68 @@ public partial class VideoListPopupWindow : Window
     private static readonly Thickness MetaRowMargin  = new(0, 0, 0, 3);
     private static readonly Thickness InfoPanelMargin = new(10, 0, 0, 0);
 
-    private readonly ChannelInfo _channel;
+    /// <summary>新着履歴の一覧の見出し</summary>
+    private const string HeaderTextNotificationHistory = "新着履歴";
+
+    /// <summary>新着履歴の一覧に出す通知した時刻の書式</summary>
+    private const string NotifiedAtFormat = "MM/dd HH:mm";
+
+    // 新着履歴の行で使うブラシキー
+    private const string SurfaceElevatedBrushKey  = "SurfaceElevatedBrush";
+    private const string CardBorderBrushKey       = "BorderBrush";
+    private const string TextPrimaryBrushKey      = "TextPrimaryBrush";
+    private const string TextSecondaryBrushKey    = "TextSecondaryBrush";
+    private const string KindPillVideoBgBrushKey    = "KindPillVideoBgBrush";
+    private const string KindPillVideoFgBrushKey    = "KindPillVideoFgBrush";
+    private const string KindPillShortBgBrushKey    = "KindPillShortBgBrush";
+    private const string KindPillShortFgBrushKey    = "KindPillShortFgBrush";
+    private const string KindPillLiveBgBrushKey     = "KindPillLiveBgBrush";
+    private const string KindPillLiveFgBrushKey     = "KindPillLiveFgBrush";
+    private const string KindPillPremiereBgBrushKey = "KindPillPremiereBgBrush";
+    private const string KindPillPremiereFgBrushKey = "KindPillPremiereFgBrush";
+
+    /// <summary>動画一覧（右クリックメニュー経由）で、種別タブごとに表示する件数の上限</summary>
+    private const int RecentUploadsMaxEntries = 25;
+
+    // 種別タブの表示名（切り替えログのタブ名にも使う）
+    private const string TabLabelAll   = "全て";
+    private const string TabLabelVideo = "動画";
+    private const string TabLabelShort = "ショート";
+    private const string TabLabelLive  = "ライブ";
+
+    // 種別タブの切り替えログに出す一覧の名前
+    private const string ListNameRecentUploads       = "動画一覧";
+    private const string ListNameNotificationHistory = "新着履歴";
+
+    // 種別タブの見た目（チャンネル詳細画面の種別タブと同じ値）
+    private const double TabLabelFontSize      = 12;  // タブのラベル
+    private const double KindTabIconSize       = 14;  // 種別アイコンの表示サイズ
+    private const double KindTabIconCanvasSize = 24;  // 種別アイコンの描画座標系（キャンバス）の一辺
+    private static readonly Thickness TabPadding     = new(14, 0, 14, 0);
+    private static readonly Thickness TabUnderline   = new(0, 0, 0, 2);
+    private static readonly Thickness KindIconMargin = new(0, 0, 5, 0);
+
+    // 種別タブで使うブラシキー
+    private const string TabSelectedBrushKey = "PrimaryBrush";
+    private const string TabDisabledBrushKey = "TextMutedBrush";
+
+    /// <summary>種別タブの並び（全て → 動画 → ショート → ライブ）</summary>
+    private static readonly VideoListTab[] KindTabOrder =
+    {
+        VideoListTab.All, VideoListTab.Video, VideoListTab.Short, VideoListTab.Live
+    };
+
     private readonly VideoKind   _kind;
     private readonly bool        _allowSummary;
+
+    // 種別タブの部品（動画一覧・新着履歴でのみ使う）
+    private readonly Dictionary<VideoListTab, Border>        _kindTabBorders        = new();
+    private readonly Dictionary<VideoListTab, TextBlock>     _kindTabLabels         = new();
+    private readonly Dictionary<VideoListTab, Action<Brush>> _kindTabIconColorSetters = new();
+    private readonly HashSet<VideoListTab>                   _kindTabsWithEntries   = new();
+    private VideoListTab _selectedKindTab = VideoListTab.All;
+    private string _kindTabListName = string.Empty;
+    private Action<VideoListTab>? _showKindTabEntries;
 
     // 動画の詳細画面へ渡す部品
     private readonly SettingsService _settingsService;
@@ -72,14 +132,13 @@ public partial class VideoListPopupWindow : Window
         EntriesScroll.MaxHeight = RecentUploadsListMaxHeight;
         WindowCornerHelper.ApplyOnLoaded(this);
         Owner         = owner;
-        _channel      = channel;
         _kind         = kind;
         _allowSummary = allowSummary;
 
         HeaderText.Text = kind == VideoKind.Premiere ? HeaderTextPremiere : HeaderTextLive;
 
         foreach (var entry in entries)
-            EntriesPanel.Children.Add(BuildLiveEntryRow(entry));
+            EntriesPanel.Children.Add(BuildLiveEntryRow(channel, entry));
 
         AppLogger.Log(LogMsg.VideoListPopupOpened, null, channel.ChannelName, entries.Count);
     }
@@ -97,15 +156,188 @@ public partial class VideoListPopupWindow : Window
         EntriesScroll.MaxHeight = RecentUploadsListMaxHeight;
         WindowCornerHelper.ApplyOnLoaded(this);
         Owner         = owner;
-        _channel      = channel;
         _allowSummary = true;
 
         HeaderText.Text = string.Format(HeaderTextRecentUploadsFormat, channel.ChannelName);
 
-        foreach (var entry in entries)
-            EntriesPanel.Children.Add(BuildRecentUploadRow(channel, entry));
+        SetUpKindTabs(ListNameRecentUploads, entries, entry => entry.Kind, RecentUploadsMaxEntries,
+            entry => BuildRecentUploadRow(channel, entry));
 
         AppLogger.Log(LogMsg.RecentUploadsPopupOpened, null, channel.ChannelName, entries.Count);
+    }
+
+    /// <summary>新着履歴の一覧（サムネイル・種別の札・タイトル・チャンネル名・通知した時刻つき。新しい順）</summary>
+    public VideoListPopupWindow(Window owner, List<NotificationHistoryEntry> entries,
+        SettingsService settingsService, PluginBridge pluginBridge)
+    {
+        _settingsService = settingsService;
+        _pluginBridge    = pluginBridge;
+        InitializeComponent();
+        WindowScaleService.ApplyToNewWindow(this);
+        MinWidth                = RecentUploadsWindowMinWidth * WindowScaleService.GetScaleFactor();
+        MaxWidth                = RecentUploadsWindowMaxWidth * WindowScaleService.GetScaleFactor();
+        EntriesScroll.MaxHeight = RecentUploadsListMaxHeight;
+        WindowCornerHelper.ApplyOnLoaded(this);
+        Owner = owner;
+
+        HeaderText.Text = HeaderTextNotificationHistory;
+
+        SetUpKindTabs(ListNameNotificationHistory, entries, entry => entry.Kind, null, BuildNotificationHistoryRow);
+
+        AppLogger.Log(LogMsg.NotificationHistoryPopupOpened, null, entries.Count);
+    }
+
+    // ===== 種別タブ（動画一覧・新着履歴） =====
+
+    /// <summary>
+    /// 種別タブを表示して組み立て、「全て」タブの一覧を表示する。
+    /// 各タブの件数（0件かどうか）は開いた時点の一覧から1回だけ判定する。
+    /// ウィンドウの大きさは表示後（読み込み完了時）の大きさで固定し、タブを切り替えても変わらないようにする
+    /// </summary>
+    /// <param name="listName">切り替えログに出す一覧の名前</param>
+    /// <param name="entries">開いた時点の一覧（元の並び）</param>
+    /// <param name="kindSelector">要素から種別を取り出す関数</param>
+    /// <param name="maxEntries">タブごとの件数上限。null は上限なし</param>
+    /// <param name="buildRow">一覧の行を組み立てる関数</param>
+    private void SetUpKindTabs<TEntry>(string listName, List<TEntry> entries, Func<TEntry, VideoKind> kindSelector,
+        int? maxEntries, Func<TEntry, UIElement> buildRow)
+    {
+        _kindTabListName    = listName;
+        _showKindTabEntries = tab =>
+        {
+            EntriesPanel.Children.Clear();
+            foreach (var entry in VideoListTabService.FilterByTab(entries, kindSelector, tab, maxEntries))
+                EntriesPanel.Children.Add(buildRow(entry));
+        };
+
+        foreach (var tab in KindTabOrder)
+        {
+            if (entries.Any(entry => VideoListTabService.IsKindInTab(kindSelector(entry), tab)))
+                _kindTabsWithEntries.Add(tab);
+        }
+
+        KindTabNav.Children.Clear();
+        foreach (var tab in KindTabOrder)
+            KindTabNav.Children.Add(BuildKindTab(tab));
+        KindTabBar.Visibility = Visibility.Visible;
+
+        ShowKindTab(VideoListTab.All);
+        Loaded += (_, _) => FixWindowSize();
+    }
+
+    /// <summary>種別タブを1つ組み立てる（動画・ショート・ライブはアイコン＋ラベル、全てはラベルのみ）</summary>
+    private Border BuildKindTab(VideoListTab tab)
+    {
+        var label = new TextBlock
+        {
+            Text              = GetKindTabLabel(tab),
+            FontSize          = TabLabelFontSize,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var headerPanel = new StackPanel
+        {
+            Orientation       = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var iconKind = GetKindTabIconKind(tab);
+        if (iconKind.HasValue)
+        {
+            var (iconElement, setIconColor) = KindIconFactory.Build(iconKind.Value, KindTabIconSize, KindTabIconCanvasSize);
+            ((FrameworkElement)iconElement).Margin = KindIconMargin;
+            headerPanel.Children.Add(iconElement);
+            _kindTabIconColorSetters[tab] = setIconColor;
+        }
+        headerPanel.Children.Add(label);
+
+        var hasEntries = _kindTabsWithEntries.Contains(tab);
+        var tabBorder = new Border
+        {
+            Padding         = TabPadding,
+            Cursor          = hasEntries ? Cursors.Hand : Cursors.Arrow,
+            Background      = Brushes.Transparent,
+            BorderThickness = TabUnderline,
+            Child           = headerPanel
+        };
+        if (hasEntries)
+            tabBorder.MouseLeftButtonUp += (_, _) => KindTab_Click(tab);
+
+        _kindTabBorders[tab] = tabBorder;
+        _kindTabLabels[tab]  = label;
+        return tabBorder;
+    }
+
+    /// <summary>種別タブをクリックで切り替えたときの処理（選択中のタブを押したときは何もしない）</summary>
+    private void KindTab_Click(VideoListTab tab)
+    {
+        if (tab == _selectedKindTab) return;
+
+        ShowKindTab(tab);
+        AppLogger.Log(LogMsg.VideoListTabSwitched, null, _kindTabListName, GetKindTabLabel(tab));
+    }
+
+    /// <summary>指定のタブを選択状態にし、そのタブの一覧を組み立て直す</summary>
+    private void ShowKindTab(VideoListTab tab)
+    {
+        _selectedKindTab = tab;
+        foreach (var styledTab in KindTabOrder)
+            ApplyKindTabStyle(styledTab);
+        _showKindTabEntries?.Invoke(tab);
+    }
+
+    /// <summary>
+    /// 種別タブの見た目を設定する。
+    /// 選択中＝下線・ラベル・アイコンを強調色、ラベル太字／未選択＝下線なし・控えめな色／0件＝下線なし・押せない色
+    /// </summary>
+    private void ApplyKindTabStyle(VideoListTab tab)
+    {
+        if (!_kindTabBorders.TryGetValue(tab, out var tabBorder) || !_kindTabLabels.TryGetValue(tab, out var label)) return;
+
+        var isSelected = tab == _selectedKindTab;
+        var foregroundKey = isSelected
+            ? TabSelectedBrushKey
+            : _kindTabsWithEntries.Contains(tab) ? TextSecondaryBrushKey : TabDisabledBrushKey;
+        var foregroundBrush = (Brush)TryFindResource(foregroundKey);
+
+        tabBorder.BorderBrush = isSelected ? (Brush)TryFindResource(TabSelectedBrushKey) : Brushes.Transparent;
+        label.Foreground      = foregroundBrush;
+        label.FontWeight      = isSelected ? FontWeights.SemiBold : FontWeights.Normal;
+        if (_kindTabIconColorSetters.TryGetValue(tab, out var setIconColor))
+            setIconColor(foregroundBrush);
+    }
+
+    /// <summary>表示した時点の幅と高さでウィンドウの大きさを固定する（自動で大きさを合わせる設定を解除する）</summary>
+    private void FixWindowSize()
+    {
+        var fixedWidth  = ActualWidth;
+        var fixedHeight = ActualHeight;
+        SizeToContent = SizeToContent.Manual;
+        Width         = fixedWidth;
+        Height        = fixedHeight;
+    }
+
+    /// <summary>種別タブの表示名</summary>
+    private static string GetKindTabLabel(VideoListTab tab)
+    {
+        return tab switch
+        {
+            VideoListTab.Video => TabLabelVideo,
+            VideoListTab.Short => TabLabelShort,
+            VideoListTab.Live  => TabLabelLive,
+            _                  => TabLabelAll
+        };
+    }
+
+    /// <summary>種別タブに並べるアイコンの種別（全てタブはアイコンなし）</summary>
+    private static VideoKind? GetKindTabIconKind(VideoListTab tab)
+    {
+        return tab switch
+        {
+            VideoListTab.Video => VideoKind.Video,
+            VideoListTab.Short => VideoKind.Short,
+            VideoListTab.Live  => VideoKind.Live,
+            _                  => null
+        };
     }
 
     /// <summary>種別の札を組み立てる</summary>
@@ -126,7 +358,7 @@ public partial class VideoListPopupWindow : Window
         };
     }
 
-    private UIElement BuildLiveEntryRow(PendingVideoEntry entry)
+    private UIElement BuildLiveEntryRow(ChannelInfo channel, PendingVideoEntry entry)
     {
         var thumbnailImage = new Image { Stretch = Stretch.UniformToFill };
         var thumbnailBorder = new Border
@@ -138,7 +370,7 @@ public partial class VideoListPopupWindow : Window
             Background   = (Brush)TryFindResource("SurfaceElevatedBrush"),
             Child        = thumbnailImage
         };
-        LoadLiveEntryThumbnail(entry, thumbnailImage);
+        LoadLiveEntryThumbnail(channel, entry, thumbnailImage);
 
         var (pillLabel, pillBgKey, pillFgKey) = _kind == VideoKind.Premiere
             ? ("プレミア", "KindPillPremiereBgBrush", "KindPillPremiereFgBrush")
@@ -179,14 +411,14 @@ public partial class VideoListPopupWindow : Window
         card.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            new VideoSummaryPopupWindow(this, _channel, _kind, entry.Title, entry.VideoId, _settingsService, _pluginBridge, allowSummary: _allowSummary).ShowDialog();
+            new VideoSummaryPopupWindow(this, channel, _kind, entry.Title, entry.VideoId, _settingsService, _pluginBridge, allowSummary: _allowSummary).ShowDialog();
         };
         return card;
     }
 
-    private void LoadLiveEntryThumbnail(PendingVideoEntry entry, Image image)
+    private void LoadLiveEntryThumbnail(ChannelInfo channel, PendingVideoEntry entry, Image image)
     {
-        if (ImageCacheService.TryGetCachedThumbnail(_channel.ChannelId, _kind, entry.VideoId, out var cached) && cached != null)
+        if (ImageCacheService.TryGetCachedThumbnail(channel.ChannelId, _kind, entry.VideoId, out var cached) && cached != null)
         {
             image.Source = cached;
             return;
@@ -196,7 +428,7 @@ public partial class VideoListPopupWindow : Window
 
         Task.Run(async () =>
         {
-            var bmp = await ImageCacheService.GetOrDownloadThumbnailAsync(entry.ThumbnailUrl, _channel.ChannelId, _kind, entry.VideoId);
+            var bmp = await ImageCacheService.GetOrDownloadThumbnailAsync(entry.ThumbnailUrl, channel.ChannelId, _kind, entry.VideoId);
             if (bmp == null) return;
             await image.Dispatcher.InvokeAsync(() => image.Source = bmp);
         });
@@ -340,6 +572,131 @@ public partial class VideoListPopupWindow : Window
             var bmp = await ImageCacheService.GetOrDownloadThumbnailAsync(entry.ThumbnailUrl, channel.ChannelId, entry.Kind, entry.VideoId);
             if (bmp == null) return;
             await image.Dispatcher.InvokeAsync(() => image.Source = bmp);
+        });
+    }
+
+    /// <summary>新着履歴の行（サムネイル・種別の札・通知した時刻・タイトル・チャンネル名）。クリックでトースト通知のクリックと同じく動画を開く</summary>
+    private UIElement BuildNotificationHistoryRow(NotificationHistoryEntry entry)
+    {
+        var thumbnailImage = new Image { Stretch = Stretch.UniformToFill };
+        var thumbnailBorder = new Border
+        {
+            Width        = RecentUploadThumbnailWidth,
+            Height       = RecentUploadThumbnailHeight,
+            CornerRadius = new CornerRadius(CardCornerRadius),
+            ClipToBounds = true,
+            Background   = (Brush)TryFindResource(SurfaceElevatedBrushKey),
+            Child        = thumbnailImage
+        };
+        LoadNotificationHistoryThumbnail(entry, thumbnailImage);
+
+        var (pillBgKey, pillFgKey) = entry.Kind switch
+        {
+            VideoKind.Short    => (KindPillShortBgBrushKey,    KindPillShortFgBrushKey),
+            VideoKind.Live     => (KindPillLiveBgBrushKey,     KindPillLiveFgBrushKey),
+            VideoKind.Premiere => (KindPillPremiereBgBrushKey, KindPillPremiereFgBrushKey),
+            _                  => (KindPillVideoBgBrushKey,    KindPillVideoFgBrushKey),
+        };
+        var kindPill = BuildKindPill(entry.KindLabel, pillBgKey, pillFgKey);
+
+        var notifiedAtText = new TextBlock
+        {
+            Text              = entry.NotifiedAt.ToString(NotifiedAtFormat),
+            FontSize          = MetaFontSize,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground        = (Brush)TryFindResource(TextSecondaryBrushKey)
+        };
+
+        var metaRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = MetaRowMargin };
+        metaRow.Children.Add(kindPill);
+        metaRow.Children.Add(notifiedAtText);
+
+        var titleText = new TextBlock
+        {
+            Text         = entry.Title,
+            FontSize     = TitleFontSize,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground   = (Brush)TryFindResource(TextPrimaryBrushKey)
+        };
+
+        var channelNameText = new TextBlock
+        {
+            Text         = entry.ChannelName,
+            FontSize     = MetaFontSize,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground   = (Brush)TryFindResource(TextSecondaryBrushKey)
+        };
+
+        var infoPanel = new StackPanel { Margin = InfoPanelMargin, VerticalAlignment = VerticalAlignment.Center };
+        infoPanel.Children.Add(metaRow);
+        infoPanel.Children.Add(titleText);
+        infoPanel.Children.Add(channelNameText);
+
+        var row = new DockPanel();
+        DockPanel.SetDock(thumbnailBorder, Dock.Left);
+        row.Children.Add(thumbnailBorder);
+        row.Children.Add(infoPanel);
+
+        var card = new Border
+        {
+            CornerRadius    = new CornerRadius(CardCornerRadius),
+            BorderThickness = new Thickness(CardBorderThickness),
+            Padding         = CardPadding,
+            Margin          = new Thickness(0, 0, 0, RowBottomMargin),
+            Background      = (Brush)TryFindResource(SurfaceElevatedBrushKey),
+            BorderBrush     = (Brush)TryFindResource(CardBorderBrushKey),
+            Cursor          = Cursors.Hand,
+            Child           = row
+        };
+        card.MouseLeftButtonUp += async (_, eventArgs) =>
+        {
+            eventArgs.Handled = true;
+            await OpenNotificationHistoryVideoAsync(entry);
+        };
+        return card;
+    }
+
+    /// <summary>
+    /// 新着履歴の動画を、トースト通知のクリックと同じ処理（チャンネルの未読を消して動画を開く）で開く。
+    /// チャンネルが削除済みなどで見つからない場合は、動画のURLをそのままブラウザで開く
+    /// </summary>
+    private async Task OpenNotificationHistoryVideoAsync(NotificationHistoryEntry entry)
+    {
+        var videoUrl = YouTubeConstants.WatchUrlBase + entry.VideoId;
+        try
+        {
+            var channel = _settingsService.Channels.GetChannelsSnapshot()
+                .FirstOrDefault(c => c.ChannelId == entry.ChannelId);
+            if (channel != null && NotificationService.OpenVideoFromToast != null)
+            {
+                await NotificationService.OpenVideoFromToast(channel, videoUrl);
+                return;
+            }
+
+            BrowserLaunchHelper.OpenUrl(videoUrl);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log(LogMsg.NotifyFailed, null, ex.Message);
+        }
+    }
+
+    private static void LoadNotificationHistoryThumbnail(NotificationHistoryEntry entry, Image image)
+    {
+        if (ImageCacheService.TryGetCachedThumbnail(entry.ChannelId, entry.Kind, entry.VideoId, out var cached) && cached != null)
+        {
+            image.Source = cached;
+            return;
+        }
+
+        if (string.IsNullOrEmpty(entry.ThumbnailUrl)) return;
+
+        var thumbnailUrl = entry.ThumbnailUrl;
+        Task.Run(async () =>
+        {
+            var bitmap = await ImageCacheService.GetOrDownloadThumbnailAsync(thumbnailUrl, entry.ChannelId, entry.Kind, entry.VideoId);
+            if (bitmap == null) return;
+            await image.Dispatcher.InvokeAsync(() => image.Source = bitmap);
         });
     }
 

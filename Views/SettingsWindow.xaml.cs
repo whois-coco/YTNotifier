@@ -95,6 +95,8 @@ public partial class SettingsWindow : Window
 
     private void CategoryNav_Click(object sender, MouseButtonEventArgs eventArgs) => SelectCategory(sender);
 
+    private const string SelectedCategoryBrushKey = "PrimaryBrush";
+
     private void SelectCategory(object sender)
     {
         var pages = BuildCategoryPages();
@@ -118,10 +120,10 @@ public partial class SettingsWindow : Window
         if (sender is Border active && pages.TryGetValue(active, out var activePage))
         {
             activePage.Visibility = Visibility.Visible;
-            active.BorderBrush    = (Brush)Application.Current.Resources["PrimaryBrush"];
+            MainWindow.SetDynamicBrush(active, Border.BorderBrushProperty, SelectedCategoryBrushKey);
             if (active.Child is StackPanel activeSp)
                 foreach (var child in activeSp.Children.OfType<TextBlock>())
-                    MainWindow.SetDynamicBrush(child, TextBlock.ForegroundProperty, "PrimaryBrush");
+                    MainWindow.SetDynamicBrush(child, TextBlock.ForegroundProperty, SelectedCategoryBrushKey);
 
             if (active == CategoryNavPlugins)
                 RefreshPluginSettings();
@@ -157,6 +159,19 @@ public partial class SettingsWindow : Window
             { ToastStyleComboBox.SelectedItem = item; break; }
         if (ToastStyleComboBox.SelectedItem == null) ToastStyleComboBox.SelectedIndex = 0;
         SetControlEnabled(ToastStyleComboBox, settings.ShowDesktopNotification);
+        // 通知方法（通知スタイルと同じく、デスクトップ通知OFFのときは無効表示）
+        foreach (ComboBoxItem item in NotificationDisplayModeComboBox.Items)
+            if (item.Tag?.ToString() == settings.NotificationDisplayMode.ToString())
+            { NotificationDisplayModeComboBox.SelectedItem = item; break; }
+        if (NotificationDisplayModeComboBox.SelectedItem == null)
+        {
+            // 保存値に一致する選択肢がなければ、既定値（AppSettings の初期値）の選択肢を選ぶ
+            var defaultDisplayModeTag = new AppSettings().NotificationDisplayMode.ToString();
+            NotificationDisplayModeComboBox.SelectedItem = NotificationDisplayModeComboBox.Items
+                .Cast<ComboBoxItem>()
+                .FirstOrDefault(option => option.Tag?.ToString() == defaultDisplayModeTag);
+        }
+        SetControlEnabled(NotificationDisplayModeComboBox, settings.ShowDesktopNotification);
         SetControlEnabled(NotificationSoundSetComboBox, settings.NotificationSound);
         _loadingSettings = false;
 
@@ -213,7 +228,11 @@ public partial class SettingsWindow : Window
 
     private void NotificationToggle_Changed(object sender, RoutedEventArgs eventArgs)
         => ApplyToggleSetting(NotificationToggle, (settings, enabled) => settings.ShowDesktopNotification = enabled, LogMsg.SettingDesktopNotification,
-            enabled => SetControlEnabled(ToastStyleComboBox, enabled));
+            enabled =>
+            {
+                SetControlEnabled(ToastStyleComboBox, enabled);
+                SetControlEnabled(NotificationDisplayModeComboBox, enabled);
+            });
 
     private void ToastStyleComboBox_Changed(object sender, SelectionChangedEventArgs eventArgs)
     {
@@ -223,6 +242,17 @@ public partial class SettingsWindow : Window
         {
             SettingsChangeService.Apply(_settingsService, settings => settings.ToastStyle = style,
                 LogMsg.SettingToastStyle, item.Content?.ToString() ?? style.ToString());
+        }
+    }
+
+    private void NotificationDisplayModeComboBox_Changed(object sender, SelectionChangedEventArgs eventArgs)
+    {
+        if (_loadingSettings) return;
+        if (NotificationDisplayModeComboBox.SelectedItem is not ComboBoxItem item) return;
+        if (Enum.TryParse<NotificationDisplayMode>(item.Tag?.ToString(), out var displayMode))
+        {
+            SettingsChangeService.Apply(_settingsService, settings => settings.NotificationDisplayMode = displayMode,
+                LogMsg.SettingNotificationDisplayMode, item.Content?.ToString() ?? displayMode.ToString());
         }
     }
 

@@ -53,21 +53,78 @@
                         <ComboBoxItem Content="警告"  Tag="Warning" Style="{StaticResource ModernComboBoxItem}"/>
                         <ComboBoxItem Content="エラー" Tag="Error"   Style="{StaticResource ModernComboBoxItem}"/>
                     </ComboBox>
-                    <Button Style="{StaticResource SecondaryButton}"
-                            Click="SaveLogToFile_Click" Padding="{StaticResource OperationButtonPadding}" Margin="0,0,8,0"
-                            Content="💾"
+                    <Button Style="{StaticResource IconButton}"
+                            Width="32" Height="32"
+                            VerticalAlignment="Center"
+                            Foreground="{DynamicResource SidebarTextBrush}"
+                            Click="SaveLogToFile_Click" Margin="0,0,4,0"
                             ToolTip="ファイルへ保存"
-                            AutomationProperties.Name="ファイルへ保存"/>
-                    <Button Style="{StaticResource SecondaryButton}"
-                            Click="ClearLog_Click" Padding="{StaticResource OperationButtonPadding}" Margin="0,0,8,0"
-                            Content="🗑"
+                            AutomationProperties.Name="ファイルへ保存">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                <Path Data="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                <Path Data="M7 3v4a1 1 0 0 0 1 1h7"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}"
+                            Width="32" Height="32"
+                            VerticalAlignment="Center"
+                            Foreground="{DynamicResource SidebarTextBrush}"
+                            Click="ClearLog_Click" Margin="0,0,4,0"
                             ToolTip="クリア"
-                            AutomationProperties.Name="クリア"/>
-                    <Button Style="{StaticResource SecondaryButton}"
-                            Click="OpenLogFolder_Click" Padding="{StaticResource OperationButtonPadding}"
-                            Content="📁"
+                            AutomationProperties.Name="クリア">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M10 11v6"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                <Path Data="M14 11v6"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                <Path Data="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                <Path Data="M3 6h18"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                                <Path Data="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                    <Button Style="{StaticResource IconButton}"
+                            Width="32" Height="32"
+                            VerticalAlignment="Center"
+                            Foreground="{DynamicResource SidebarTextBrush}"
+                            Click="OpenLogFolder_Click"
                             ToolTip="ログフォルダを開く"
-                            AutomationProperties.Name="ログフォルダを開く"/>
+                            AutomationProperties.Name="ログフォルダを開く">
+                        <Viewbox Width="16" Height="16">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"/>
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
                 </StackPanel>
                 <Button Grid.Column="2" Click="TitleBar_Close"
                         HorizontalAlignment="Right"

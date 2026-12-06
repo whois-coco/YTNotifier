@@ -32,6 +32,9 @@
         <!-- 設定行（項目名＋トグル／ドロップダウン）の上下余白。全ページの設定行で共通 -->
         <Thickness x:Key="SettingRowMargin">0,8</Thickness>
 
+        <!-- 通知・ログ画面のトグル行の上下余白。トグル同士が区切り線なしで並ぶため、通常の設定行より広げる -->
+        <Thickness x:Key="SettingToggleRowMargin">0,12</Thickness>
+
         <!-- 左のカテゴリナビの幅。最長の項目（アイコン＋「データ管理」「プラグイン」）＋左右余白＋選択バーが収まる幅 -->
         <GridLength x:Key="CategoryNavWidth">150</GridLength>
     </Window.Resources>
@@ -166,12 +169,6 @@
                                         Content="保存" Padding="{StaticResource InlineButtonPadding}"
                                         Click="SaveApiKey_Click"/>
                             </Grid>
-                            <TextBlock FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,0">
-                                <Hyperlink RequestNavigate="ApiKeyLink_Click"
-                                           NavigateUri="https://console.developers.google.com">
-                                    Google Cloud Console でAPIキーを取得 →
-                                </Hyperlink>
-                            </TextBlock>
                             <Separator Style="{StaticResource HorizontalSeparator}" Margin="0,12,0,8"/>
 
                             <!-- チェック間隔 -->
@@ -283,7 +280,6 @@
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
                             </Grid>
-                            <Separator Style="{StaticResource HorizontalSeparator}"/>
                             <Grid Margin="{StaticResource SettingRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -355,7 +351,7 @@
                     <ScrollViewer x:Name="CategoryPageNotification" Style="{StaticResource SlimScrollViewer}" Visibility="Collapsed"
                                   VerticalScrollBarVisibility="Auto" Margin="24,20">
                         <StackPanel>
-                            <Grid Margin="{StaticResource SettingRowMargin}">
+                            <Grid Margin="{StaticResource SettingToggleRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -369,26 +365,21 @@
                                           Checked="NotificationToggle_Changed"
                                           Unchecked="NotificationToggle_Changed"/>
                             </Grid>
-                            <Separator Style="{StaticResource HorizontalSeparator}"/>
-                            <Grid Margin="{StaticResource SettingRowMargin}">
+                            <Grid Margin="{StaticResource SettingToggleRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="通知スタイル" FontSize="12" FontWeight="SemiBold"
+                                <TextBlock Text="タスクバー点滅" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            VerticalAlignment="Center"/>
-                                <ComboBox x:Name="ToastStyleComboBox" Grid.Column="1"
-                                          Style="{StaticResource ModernComboBox}"
-                                          SelectionChanged="ToastStyleComboBox_Changed">
-                                    <ComboBoxItem Content="デフォルト通知" Tag="Standard"
-                                                  Style="{StaticResource ModernComboBoxItem}"/>
-                                    <ComboBoxItem Content="サムネイル通知" Tag="Thumbnail"
-                                                  Style="{StaticResource ModernComboBoxItem}"/>
-                                </ComboBox>
+                                <CheckBox x:Name="FlashTaskbarToggle" Grid.Column="1"
+                                          Style="{StaticResource ToggleSwitch}"
+                                          VerticalAlignment="Center"
+                                          Checked="FlashTaskbarToggle_Changed"
+                                          Unchecked="FlashTaskbarToggle_Changed"/>
                             </Grid>
-                            <Separator Style="{StaticResource HorizontalSeparator}"/>
-                            <Grid Margin="{StaticResource SettingRowMargin}">
+                            <Grid Margin="{StaticResource SettingToggleRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -415,20 +406,39 @@
                                           Style="{StaticResource ModernComboBox}"
                                           SelectionChanged="NotificationSoundSetComboBox_Changed"/>
                             </Grid>
-                            <Separator Style="{StaticResource HorizontalSeparator}"/>
                             <Grid Margin="{StaticResource SettingRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="タスクバー点滅" FontSize="12" FontWeight="SemiBold"
+                                <TextBlock Text="通知方法" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextPrimaryBrush}"
                                            VerticalAlignment="Center"/>
-                                <CheckBox x:Name="FlashTaskbarToggle" Grid.Column="1"
-                                          Style="{StaticResource ToggleSwitch}"
-                                          VerticalAlignment="Center"
-                                          Checked="FlashTaskbarToggle_Changed"
-                                          Unchecked="FlashTaskbarToggle_Changed"/>
+                                <ComboBox x:Name="NotificationDisplayModeComboBox" Grid.Column="1"
+                                          Style="{StaticResource ModernComboBox}"
+                                          SelectionChanged="NotificationDisplayModeComboBox_Changed">
+                                    <ComboBoxItem Content="YTNotifier内" Tag="AppWindow"
+                                                  Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="トースト通知" Tag="Toast"
+                                                  Style="{StaticResource ModernComboBoxItem}"/>
+                                </ComboBox>
+                            </Grid>
+                            <Grid Margin="{StaticResource SettingRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="通知スタイル" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center"/>
+                                <ComboBox x:Name="ToastStyleComboBox" Grid.Column="1"
+                                          Style="{StaticResource ModernComboBox}"
+                                          SelectionChanged="ToastStyleComboBox_Changed">
+                                    <ComboBoxItem Content="デフォルト通知" Tag="Standard"
+                                                  Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="サムネイル通知" Tag="Thumbnail"
+                                                  Style="{StaticResource ModernComboBoxItem}"/>
+                                </ComboBox>
                             </Grid>
                             <Separator Style="{StaticResource HorizontalSeparator}"/>
                             <Grid Margin="0,16,0,0">
@@ -451,7 +461,7 @@
                     <ScrollViewer x:Name="CategoryPageLog" Style="{StaticResource SlimScrollViewer}" Visibility="Collapsed"
                                   VerticalScrollBarVisibility="Auto" Margin="24,20">
                         <StackPanel>
-                            <Grid Margin="{StaticResource SettingRowMargin}">
+                            <Grid Margin="{StaticResource SettingToggleRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -465,28 +475,7 @@
                                           Checked="TraceLogToggle_Changed"
                                           Unchecked="TraceLogToggle_Changed"/>
                             </Grid>
-                            <Separator Style="{StaticResource HorizontalSeparator}"/>
-                            <Grid Margin="{StaticResource SettingRowMargin}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="ログ保持期間" FontSize="12" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}"
-                                           VerticalAlignment="Center"/>
-                                <ComboBox x:Name="LogRetentionComboBox" Grid.Column="1"
-                                          Style="{StaticResource ModernComboBox}"
-                                          SelectionChanged="LogRetentionComboBox_Changed">
-                                    <ComboBoxItem Content="0日(当日のみ)" Tag="0"  Style="{StaticResource ModernComboBoxItem}"/>
-                                    <ComboBoxItem Content="1日"  Tag="1"   Style="{StaticResource ModernComboBoxItem}"/>
-                                    <ComboBoxItem Content="3日"  Tag="3"   Style="{StaticResource ModernComboBoxItem}"/>
-                                    <ComboBoxItem Content="5日"  Tag="5"   Style="{StaticResource ModernComboBoxItem}"/>
-                                    <ComboBoxItem Content="7日"  Tag="7"   Style="{StaticResource ModernComboBoxItem}"/>
-                                    <ComboBoxItem Content="無制限" Tag="-1" Style="{StaticResource ModernComboBoxItem}"/>
-                                </ComboBox>
-                            </Grid>
-                            <Separator Style="{StaticResource HorizontalSeparator}"/>
-                            <Grid Margin="{StaticResource SettingRowMargin}">
+                            <Grid Margin="{StaticResource SettingToggleRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -501,6 +490,26 @@
                                           Unchecked="AutoCleanLogsToggle_Changed"/>
                             </Grid>
                             <Separator Style="{StaticResource HorizontalSeparator}"/>
+                            <Grid Margin="{StaticResource SettingRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="ログ保存期間" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"
+                                           VerticalAlignment="Center"/>
+                                <ComboBox x:Name="LogRetentionComboBox" Grid.Column="1"
+                                          Style="{StaticResource ModernComboBox}"
+                                          SelectionChanged="LogRetentionComboBox_Changed">
+                                    <ComboBoxItem Content="0日(当日のみ)" Tag="0"  Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="1日"  Tag="1"   Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="3日"  Tag="3"   Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="5日"  Tag="5"   Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="7日"  Tag="7"   Style="{StaticResource ModernComboBoxItem}"/>
+                                    <ComboBoxItem Content="無制限" Tag="-1" Style="{StaticResource ModernComboBoxItem}"/>
+                                </ComboBox>
+                            </Grid>
+                            <Separator Style="{StaticResource HorizontalSeparator}"/>
 
                             <TextBlock x:Name="LogCleanResultText" FontSize="11"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
@@ -512,14 +521,14 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
-                                        Content="🗑 ログ削除" Padding="{StaticResource OperationButtonPadding}"
+                                        Content="📋 ログ表示" Padding="{StaticResource OperationButtonPadding}"
                                         Margin="0,0,8,0"
                                         VerticalAlignment="Center"
-                                        Click="CleanLogsNow_Click"/>
-                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}"
-                                        Content="📋 ログ表示" Padding="{StaticResource OperationButtonPadding}"
-                                        VerticalAlignment="Center"
                                         Click="ShowActivityLog_Click"/>
+                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}"
+                                        Content="🗑 ログ削除" Padding="{StaticResource OperationButtonPadding}"
+                                        VerticalAlignment="Center"
+                                        Click="CleanLogsNow_Click"/>
                             </Grid>
                             <Separator Style="{StaticResource HorizontalSeparator}"/>
                             <Border Background="{DynamicResource SurfaceAltBrush}"
@@ -546,7 +555,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="設定ファイルを書き出す" FontSize="11"
+                                <TextBlock Text="バックアップファイルを作成" FontSize="11"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"/>
                                 <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
@@ -558,7 +567,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="バックアップから復元する" FontSize="11"
+                                <TextBlock Text="バックアップから復元" FontSize="11"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"/>
                                 <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"

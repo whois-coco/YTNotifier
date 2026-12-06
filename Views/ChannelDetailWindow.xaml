@@ -143,13 +143,13 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Button Grid.Column="1" Content="キャンセル"
-                        Style="{StaticResource SecondaryButton}"
-                        Margin="0,0,8,0"
-                        Click="Cancel_Click"/>
-                <Button Grid.Column="2" Content="保存"
+                <Button Grid.Column="1" Content="保存"
                         Style="{StaticResource PrimaryButton}"
                         Click="Save_Click"/>
+                <Button Grid.Column="2" Content="キャンセル"
+                        Style="{StaticResource SecondaryButton}"
+                        Margin="8,0,0,0"
+                        Click="Cancel_Click"/>
             </Grid>
         </Grid>
     </Border>

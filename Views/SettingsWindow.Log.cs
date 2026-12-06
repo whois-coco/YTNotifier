@@ -8,7 +8,7 @@ namespace YTNotifier.Views;
 // 部分クラス: ログ
 public partial class SettingsWindow : Window
 {
-    /// <summary>ログ保持期間の「無制限」の記録・表示用の文字</summary>
+    /// <summary>ログ保存期間の「無制限」の記録・表示用の文字</summary>
     private const string UnlimitedLogRetentionLabel = "無制限";
 
     private void ShowActivityLog_Click(object sender, RoutedEventArgs eventArgs)
@@ -46,7 +46,7 @@ public partial class SettingsWindow : Window
     private void CleanLogsNow_Click(object sender, RoutedEventArgs eventArgs)
     {
         var days = _settingsService.Settings.LogRetentionDays;
-        if (days == AppConstants.LogRetentionUnlimitedDays) { LogCleanResultText.Text = $"保持期間が「{UnlimitedLogRetentionLabel}」のため削除しません"; return; }
+        if (days == AppConstants.LogRetentionUnlimitedDays) { LogCleanResultText.Text = $"保存期間が「{UnlimitedLogRetentionLabel}」のため削除しません"; return; }
         var (deleted, freed) = _loggerService.CleanOldLogs(days);
         var freedMegabytes = freed / 1024.0 / 1024.0;
         var sizeStr = freedMegabytes >= 1 ? $"{freedMegabytes:F1} MB" : $"{freed / 1024.0:F0} KB";

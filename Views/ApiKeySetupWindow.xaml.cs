@@ -264,6 +264,7 @@ public partial class ApiKeySetupWindow : Window
         if (success)
         {
             AppLogger.Log(LogMsg.SettingBackupImported, null, System.IO.Path.GetFileName(dlg.FileName));
+            App.ApplyTheme(_settingsService.Settings.Theme, _settingsService.Settings.AccentColorOverride);
             var apiKey = _settingsService.Settings.ApiKey;
             if (!string.IsNullOrEmpty(apiKey))
             {

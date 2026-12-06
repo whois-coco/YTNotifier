@@ -15,6 +15,10 @@ public partial class SettingsWindow : Window
 
     private const string ApiKeyButtonEditLabel = "変更";
     private const string ApiKeyButtonSaveLabel = "保存";
+    /// <summary>APIキー選択欄の YouTube Data API キーの項目名</summary>
+    private const string YouTubeApiKeySlotLabel = "YouTube（新着チェック用）";
+    /// <summary>APIキー選択欄の Gemini API キーの項目名</summary>
+    private const string GeminiApiKeySlotLabel = "Gemini（動画要約用）";
 
     /// <summary>APIキー欄が今マスク表示（保存済み）中かどうか。true＝マスク表示中（＝「変更」ボタン）、false＝編集中（＝「保存」ボタン）。</summary>
     private bool _apiKeySaved;
@@ -84,19 +88,14 @@ public partial class SettingsWindow : Window
         else       MainWindow.SetDynamicBrush(SaveApiKeyButton, Button.ForegroundProperty, "TextOnColorBrush");
     }
 
-    private void ApiKeyLink_Click(object sender, System.Windows.Navigation.RequestNavigateEventArgs eventArgs)
-    {
-        BrowserLaunchHelper.OpenUrl(eventArgs.Uri.AbsoluteUri); eventArgs.Handled = true;
-    }
-
     // ===== APIキースロット管理 =====
 
     private void InitApiKeySlotComboBox()
     {
         _loadingSettings = true;
         ApiKeySlotComboBox.Items.Clear();
-        ApiKeySlotComboBox.Items.Add("チェック用キー");
-        ApiKeySlotComboBox.Items.Add("要約キー");
+        ApiKeySlotComboBox.Items.Add(YouTubeApiKeySlotLabel);
+        ApiKeySlotComboBox.Items.Add(GeminiApiKeySlotLabel);
         _selectedApiKeySlotIndex = 0;
         ApiKeySlotComboBox.SelectedIndex = 0;
         _loadingSettings = false;

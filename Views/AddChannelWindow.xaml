@@ -247,58 +247,6 @@
                                         </Button>
                                     </Border>
                                 </Grid>
-                                <!-- 新規カテゴリ入力エリア -->
-                                <Grid x:Name="NewCategoryPanel" Visibility="Collapsed" Margin="0,6,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="NewCategoryInput"
-                                             Grid.Column="0"
-                                             Style="{StaticResource ModernTextBox}"
-                                             Padding="8,4"
-                                             FontSize="12"
-                                             MaxLength="40"
-                                             KeyDown="NewCategoryInput_KeyDown"/>
-                                    <Button Grid.Column="1"
-                                            Style="{StaticResource IconButton}"
-                                            Width="26" Height="26"
-                                            Margin="4,0,0,0"
-                                            Foreground="{DynamicResource SuccessBrush}"
-                                            ToolTip="作成"
-                                            Click="NewCategoryConfirm_Click">
-                                        <Viewbox Width="13" Height="13">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="M20 6 9 17l-5-5"
-                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                      StrokeThickness="2.5" StrokeStartLineCap="Round"
-                                                      StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                                      Fill="Transparent"/>
-                                            </Canvas>
-                                        </Viewbox>
-                                    </Button>
-                                    <Button Grid.Column="2"
-                                            Style="{StaticResource IconButton}"
-                                            Width="26" Height="26"
-                                            Margin="2,0,0,0"
-                                            Foreground="{DynamicResource TextMutedBrush}"
-                                            ToolTip="キャンセル"
-                                            Click="NewCategoryCancel_Click">
-                                        <Viewbox Width="11" Height="11">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="M18 6 6 18"
-                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                      StrokeThickness="2" StrokeStartLineCap="Round"
-                                                      StrokeEndLineCap="Round" Fill="Transparent"/>
-                                                <Path Data="M6 6l12 12"
-                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                      StrokeThickness="2" StrokeStartLineCap="Round"
-                                                      StrokeEndLineCap="Round" Fill="Transparent"/>
-                                            </Canvas>
-                                        </Viewbox>
-                                    </Button>
-                                </Grid>
                             </StackPanel>
 
                             <!-- チェック対象（左列） -->

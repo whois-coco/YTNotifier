@@ -524,8 +524,8 @@ internal class FocusTabPanel
         _upcomingModeBox = new ComboBox { Style = (Style)res["ModernComboBox"], Width = UpcomingModeComboWidth };
         foreach (var (lbl, tag) in new[]
         {
-            ("待機所のみ", UpcomingModeTagWaitingRoom),
             ("開始時のみ", UpcomingModeTagLiveStart),
+            ("待機所のみ", UpcomingModeTagWaitingRoom),
             ("両方",       UpcomingModeTagBoth),
         })
             _upcomingModeBox.Items.Add(new ComboBoxItem { Content = lbl, Tag = tag, Style = (Style)res["ModernComboBoxItem"] });

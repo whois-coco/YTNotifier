@@ -230,6 +230,13 @@ public partial class MainWindow : System.Windows.Window
         SetNavSelectorBar(NavWatch,    true);
         SetNavSelectorBar(NavSettings, false);
         UpdateTitleBar(NavWatch, logSwitch: false);
+
+        // 画面下部の「新着 ○件」の帯を新着履歴に追従させ、起動時の件数を反映する
+        InitNotificationHistoryBanner();
+
+        // 通知ウィンドウの表示する側（メイン画面内）を登録する（監視開始より前）
+        InitNotificationOverlay();
+
         InitMonitor();
 
         // 起動時アップデート確認を実行
@@ -428,6 +435,7 @@ public partial class MainWindow : System.Windows.Window
             _monitorService.StatusChanged         -= _onStatusChanged;
             _monitorService.ChannelUpdated        -= _onChannelUpdated;
             _monitorService.NetworkCheckRequested -= _onNetworkCheckRequested;
+            UnsubscribeNotificationHistory();
             _monitorService.Stop();
             Application.Current.Shutdown();
         }

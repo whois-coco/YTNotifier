@@ -130,6 +130,10 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- YouTube 公式アイコン赤版（brand.youtube 配布素材の形状。変形禁止）。角丸四角の上に三角を重ねる -->
+        <Geometry x:Key="YouTubeIconBodyGeometry">F1 M43.448,269.376 C26.358,264.741 13.034,251.128 8.11,234.328 C0,203.335 0,138.743 0,138.743 C0,138.743 0,74.151 8.11,43.448 C13.034,26.359 26.358,13.034 43.448,8.4 C74.151,0 198.121,0 198.121,0 C198.121,0 322.381,0 353.085,8.4 C370.464,13.034 383.498,26.359 388.133,43.448 C396.532,74.151 396.532,138.743 396.532,138.743 C396.532,138.743 396.532,203.335 388.133,234.328 C383.498,251.128 370.464,264.741 353.085,269.376 C322.381,277.776 198.121,277.776 198.121,277.776 C198.121,277.776 74.151,277.776 43.448,269.376 Z</Geometry>
+        <Geometry x:Key="YouTubeIconTriangleGeometry">F1 M158.728,198.411 L261.555,138.743 L158.728,79.365 Z</Geometry>
     </Window.Resources>
 
     <!-- ウィンドウ外枠（フラット枠線） -->
@@ -138,6 +142,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="40"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- ===== カスタムタイトルバー ===== -->
@@ -191,13 +196,9 @@
 
                     <Grid Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center">
                         <Viewbox x:Name="TitleIconWatch" Width="16" Height="16" Visibility="Visible">
-                            <Canvas Width="24" Height="24">
-                                <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" Data="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-                                <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" Data="M8 2h8a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/>
-                                <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M12 11h4"/>
-                                <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M12 16h4"/>
-                                <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M8 11h.01"/>
-                                <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M8 16h.01"/>
+                            <Canvas Width="396.532" Height="277.776">
+                                <Path Fill="{DynamicResource YouTubeIconRedBrush}"      Data="{StaticResource YouTubeIconBodyGeometry}"/>
+                                <Path Fill="{DynamicResource YouTubeIconTriangleBrush}" Data="{StaticResource YouTubeIconTriangleGeometry}"/>
                             </Canvas>
                         </Viewbox>
                         <Viewbox x:Name="TitleIconDormant" Width="16" Height="16" Visibility="Collapsed">
@@ -221,7 +222,7 @@
                         </Viewbox>
                     </Grid>
 
-                    <TextBlock x:Name="TitleText" Text="チャンネル" FontSize="13" FontWeight="Bold"
+                    <TextBlock x:Name="TitleText" Text="YouTubeCh一覧" FontSize="13" FontWeight="Bold"
                                Foreground="{DynamicResource SidebarTitleBrush}"
                                VerticalAlignment="Center"
                                MaxWidth="180" TextTrimming="CharacterEllipsis"/>
@@ -713,13 +714,9 @@
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                                         <Grid Width="24" Height="24" VerticalAlignment="Center">
                                             <Viewbox x:Name="NavWatchIcon" Width="20" Height="20">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" Data="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-                                                    <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent" Data="M8 2h8a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/>
-                                                    <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M12 11h4"/>
-                                                    <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M12 16h4"/>
-                                                    <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M8 11h.01"/>
-                                                    <Path Stroke="{DynamicResource SidebarTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Fill="Transparent" Data="M8 16h.01"/>
+                                                <Canvas Width="396.532" Height="277.776">
+                                                    <Path Fill="{DynamicResource YouTubeIconRedBrush}"      Data="{StaticResource YouTubeIconBodyGeometry}"/>
+                                                    <Path Fill="{DynamicResource YouTubeIconTriangleBrush}" Data="{StaticResource YouTubeIconTriangleGeometry}"/>
                                                 </Canvas>
                                             </Viewbox>
                                             <Border x:Name="NavWatchCompactBadge"
@@ -1418,6 +1415,34 @@
 
         </Grid>
         </Grid><!-- メインレイアウト -->
+
+        <!-- ===== 新着履歴の帯（未確認の新着があるときだけ表示。クリックで新着履歴の一覧を開く） ===== -->
+        <Button x:Name="NotificationHistoryBanner" Grid.Row="2"
+                Visibility="Collapsed" Cursor="Hand"
+                ToolTip="クリックで新着履歴を表示"
+                Click="NotificationHistoryBanner_Click">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="BannerBorder" Background="{DynamicResource PrimaryBrush}" Padding="12,6">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="BannerBorder" Property="Background" Value="{DynamicResource PrimaryDarkBrush}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+            <TextBlock x:Name="NotificationHistoryBannerText" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextOnColorBrush}"/>
+        </Button>
+
+        <!-- ===== 通知ウィンドウの表示領域（メイン画面が見えているとき、下端から通知をせり上げる。領域の外は切り抜く） ===== -->
+        <Grid x:Name="NotificationOverlayArea" Grid.Row="1" Grid.RowSpan="2" ClipToBounds="True">
+            <StackPanel x:Name="NotificationOverlayPanel"
+                        VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                        MaxWidth="360" Margin="8,0,8,8"/>
+        </Grid>
 
     </Grid><!-- ルートGrid -->
     </Border><!-- ウィンドウ外枠 -->
