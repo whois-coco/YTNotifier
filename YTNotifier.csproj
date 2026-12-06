@@ -29,8 +29,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Google.Apis.YouTube.v3" Version="1.77.0.4291" />
-    <PackageReference Include="Google.GenAI" Version="1.25.0" />
+    <PackageReference Include="Google.Apis.YouTube.v3" Version="1.78.0.4345" />
+    <PackageReference Include="Google.GenAI" Version="2.3.0" />
     <PackageReference Include="MdXaml" Version="1.27.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />

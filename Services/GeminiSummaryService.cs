@@ -14,6 +14,9 @@ public static class GeminiSummaryService
     /// <summary>Gemini API リクエストのタイムアウト（分）</summary>
     private const int GeminiRequestTimeoutMinutes = 3;
 
+    /// <summary>Gemini API の問い合わせ先の版（ライブラリ 2.0 で既定が v1 に変わったため、従来の v1beta に固定する）</summary>
+    private const string GeminiApiVersion = "v1beta";
+
     /// <summary>Gemini 要約リクエストのプロンプト（1行目=主題、2行目以降=詳細要約）</summary>
     private const string GeminiSummaryPromptText =
         "この動画の内容を要約してください。1行目に「ざっくり言うとどんな動画か」が一言でわかる見出しを、" +
@@ -81,7 +84,8 @@ public static class GeminiSummaryService
 
             using var client = new Client(apiKey: apiKey, httpOptions: new HttpOptions
             {
-                Timeout = (int)TimeSpan.FromMinutes(GeminiRequestTimeoutMinutes).TotalMilliseconds
+                Timeout = (int)TimeSpan.FromMinutes(GeminiRequestTimeoutMinutes).TotalMilliseconds,
+                ApiVersion = GeminiApiVersion
             });
 
             var content = new Content
