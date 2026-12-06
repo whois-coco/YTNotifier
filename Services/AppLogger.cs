@@ -51,6 +51,8 @@ public enum LogMsg
     // 通知
     NotifiedRecordLoadFailed  = 3010,  // {0}=message
     NotifySoundFailed         = 3011,  // {0}=message
+    NotificationHistoryLoadFailed = 3012,  // {0}=message
+    NotificationHistorySaveFailed = 3013,  // {0}=message
     // その他
     AutoRestored              = 3001,  // {0}=reason
     InvalidChannelId          = 3006,  // {0}=channelId
@@ -104,6 +106,8 @@ public enum LogMsg
     // 監視・通知
     NotificationSent          = 5076,  // {0}=title
     NotifyDuplicateSkipped    = 5152,  // {0}=title
+    AppNotificationSuppressed = 5156,  // {0}=理由 {1}=通知の内容
+    AppNotificationMainWindowHidden = 5157,  // {0}=通知の本文
     // 監視フロー
     NoNew                     = 5008,
     GracePeriodStarted        = 5009,  // {0}=videoId
@@ -141,6 +145,7 @@ public enum LogMsg
     SettingNoCategoryMode      = 5027,  // {0}=ON/OFF
     SettingDesktopNotification = 5028,  // {0}=ON/OFF
     SettingToastStyle          = 5029,  // {0}=style
+    SettingNotificationDisplayMode = 5155,  // {0}=出し方
     SettingGlobalNotifyUpcoming= 5030,  // {0}=ON/OFF
     SettingNotificationSound   = 5031,  // {0}=ON/OFF
     SettingNotificationSoundSet = 5131,  // {0}=セット名
@@ -229,6 +234,9 @@ public enum LogMsg
     VideoListPopupOpened              = 5130,  // {0}=channelName {1}=件数
     RecentUploadsPopupOpened          = 5132,  // {0}=channelName {1}=件数
     RecentUploadThumbnailOpened       = 5134,  // {0}=channelName
+    NotificationHistoryPopupOpened    = 5154,  // {0}=件数
+    NotificationHistoryCleared        = 5158,  // {0}=消去件数
+    VideoListTabSwitched              = 5159,  // {0}=一覧の名前 {1}=タブ名
     GeminiSummaryRequested            = 5110,  // {0}=videoId
     GeminiSummarySucceeded            = 5112,  // {0}=videoId
     // プラグイン
@@ -330,6 +338,8 @@ public static class AppLogger
         // 通知
         [LogMsg.NotifiedRecordLoadFailed]  = new(LogLevel.Warning, LogCategory.Notification, "通知済み記録の読み込みに失敗しました: {0}"),
         [LogMsg.NotifySoundFailed]         = new(LogLevel.Warning, LogCategory.Notification, "通知音の再生に失敗しました: {0}"),
+        [LogMsg.NotificationHistoryLoadFailed] = new(LogLevel.Warning, LogCategory.Notification, "新着履歴の読み込みに失敗しました: {0}"),
+        [LogMsg.NotificationHistorySaveFailed] = new(LogLevel.Warning, LogCategory.Notification, "新着履歴の保存に失敗しました: {0}"),
         // その他
         [LogMsg.AutoRestored]              = new(LogLevel.Warning, LogCategory.Backup,       "自動復元を実行しました(理由: {0})"),
         [LogMsg.InvalidChannelId]          = new(LogLevel.Warning, LogCategory.Channel,       "不正なチャンネルID: '{0}'"),
@@ -386,6 +396,8 @@ public static class AppLogger
         // 監視・通知
         [LogMsg.NotificationSent]          = new(LogLevel.Debug,   LogCategory.Notification, "通知送信: {0}"),
         [LogMsg.NotifyDuplicateSkipped]    = new(LogLevel.Debug,   LogCategory.Notification, "通知済みのため送信を省略しました({0})"),
+        [LogMsg.AppNotificationSuppressed] = new(LogLevel.Debug,   LogCategory.Notification, "通知ウィンドウを出しませんでした（{0}）: {1}"),
+        [LogMsg.AppNotificationMainWindowHidden] = new(LogLevel.Debug, LogCategory.Notification, "メイン画面が表示されていないため通知ウィンドウを出しませんでした: {0}"),
         // 監視フロー
         [LogMsg.NoNew]                     = new(LogLevel.Debug,   LogCategory.Monitor,      "新着なし"),
         [LogMsg.GracePeriodStarted]        = new(LogLevel.Debug,   LogCategory.Monitor,      "猶予開始(残{1}回): {0}"),
@@ -426,6 +438,7 @@ public static class AppLogger
         [LogMsg.SettingNoCategoryMode]      = new(LogLevel.Debug,   LogCategory.Settings,     "カテゴリなし表示: {0}"),
         [LogMsg.SettingDesktopNotification] = new(LogLevel.Debug,   LogCategory.Settings,     "デスクトップ通知: {0}"),
         [LogMsg.SettingToastStyle]          = new(LogLevel.Debug,   LogCategory.Settings,     "通知スタイル変更: {0}"),
+        [LogMsg.SettingNotificationDisplayMode] = new(LogLevel.Debug, LogCategory.Settings,    "通知方法: {0}"),
         [LogMsg.SettingGlobalNotifyUpcoming]= new(LogLevel.Debug,   LogCategory.Settings,     "プレミア/ライブ待機所通知: {0}"),
         [LogMsg.SettingNotificationSound]   = new(LogLevel.Debug,   LogCategory.Settings,     "通知音: {0}"),
         [LogMsg.SettingNotificationSoundSet]= new(LogLevel.Debug,   LogCategory.Settings,     "通知音の種類: {0}"),
@@ -438,7 +451,7 @@ public static class AppLogger
         [LogMsg.SettingCheckInterval]       = new(LogLevel.Debug,   LogCategory.Settings,     "チェック間隔変更: {0}分"),
         [LogMsg.SettingAccentColor]        = new(LogLevel.Debug,   LogCategory.Settings,     "差し色: {0}"),
         [LogMsg.SettingAutoCleanLogs]       = new(LogLevel.Debug,   LogCategory.Settings,     "自動ログ削除: {0}"),
-        [LogMsg.SettingLogRetention]        = new(LogLevel.Debug,   LogCategory.Settings,     "ログ保持期間変更: {0}日"),
+        [LogMsg.SettingLogRetention]        = new(LogLevel.Debug,   LogCategory.Settings,     "ログ保存期間変更: {0}日"),
         [LogMsg.SettingWindowScale]         = new(LogLevel.Debug,   LogCategory.Settings,     "拡大率: {0}%"),
         [LogMsg.MuteWordAddedCommon]        = new(LogLevel.Debug,   LogCategory.Settings,     "共通ミュートワード追加: {0}"),
         [LogMsg.MuteWordRemovedCommon]      = new(LogLevel.Debug,   LogCategory.Settings,     "共通ミュートワード削除: {0}"),
@@ -469,7 +482,7 @@ public static class AppLogger
         [LogMsg.AddChannelPasteClicked]          = new(LogLevel.Debug,   LogCategory.AddChannelWindow, "チャンネル追加: クリップボードからペースト"),
         [LogMsg.AddChannelDetailTabSwitched]     = new(LogLevel.Debug,   LogCategory.AddChannelWindow, "チャンネル追加: 詳細タブ切替: {0}"),
         [LogMsg.AddChannelWindowClosed]          = new(LogLevel.Debug,   LogCategory.AddChannelWindow, "チャンネル追加ウィンドウを閉じた"),
-        [LogMsg.AddChannelNewCategoryPanelOpened]= new(LogLevel.Debug,   LogCategory.AddChannelWindow, "チャンネル追加: 新規カテゴリ入力パネルを開いた"),
+        [LogMsg.AddChannelNewCategoryPanelOpened]= new(LogLevel.Debug,   LogCategory.AddChannelWindow, "チャンネル追加: 新規カテゴリ作成画面を開いた"),
         [LogMsg.MovedToDormant]                  = new(LogLevel.Debug,   LogCategory.ChannelListUi,   "{0} を休眠リストへ移動しました"),
         [LogMsg.MovedToActive]                   = new(LogLevel.Debug,   LogCategory.ChannelListUi,   "{0} をチャンネルリストへ移動しました"),
         [LogMsg.DormantChannelMovedToCategory]   = new(LogLevel.Debug,   LogCategory.ChannelListUi,   "カテゴリ移動(休眠): {0} → {1}"),
@@ -509,6 +522,9 @@ public static class AppLogger
         // 動画要約ポップアップ
         [LogMsg.VideoSummaryPopupOpened]           = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "動画情報ポップアップを開きました: {0}"),
         [LogMsg.VideoListPopupOpened]              = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "動画一覧ポップアップを開きました: {0}({1}件)"),
+        [LogMsg.NotificationHistoryPopupOpened]    = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "新着履歴を開きました({0}件)"),
+        [LogMsg.NotificationHistoryCleared]        = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "新着履歴を消去しました({0}件)"),
+        [LogMsg.VideoListTabSwitched]              = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "一覧のタブを切り替えました: {0}({1})"),
         [LogMsg.GeminiSummaryRequested]            = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "Gemini要約リクエスト送信: {0}"),
         [LogMsg.GeminiSummarySucceeded]             = new(LogLevel.Debug,   LogCategory.VideoSummaryPopup,   "Gemini要約成功: {0}"),
         // プラグイン

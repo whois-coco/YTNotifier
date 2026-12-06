@@ -29,9 +29,6 @@ public static class NotificationService
     /// <summary>トースト通知のクリック処理で使うチャンネルIDの引数名（表示済みトーストとの互換のため値を変えない）</summary>
     private const string ToastArgChannelId = "channelId";
 
-    /// <summary>チャンネル復旧通知の本文</summary>
-    private const string ChannelRecoveredMessage = "チャンネルが再び利用可能になりました。";
-
     /// <summary>トースト通知用一時画像ファイルの削除待機時間（ミリ秒）。通知プラットフォームの画像読込猶予</summary>
     private const int ToastTempImageCleanupDelayMs = 10000;
 
@@ -97,7 +94,7 @@ public static class NotificationService
     {
         try
         {
-            var uri = new Uri("pack://application:,,,/Resources/app.png");
+            var uri = new Uri(AppConstants.AppIconPngPackUri);
             var resourceStreamInfo = System.Windows.Application.GetResourceStream(uri);
             if (resourceStreamInfo == null) return null;
 
@@ -132,7 +129,8 @@ public static class NotificationService
     [DllImport("user32.dll")]
     private static extern bool FlashWindowEx(ref FLASHWINFO pfwi);
 
-    private static void FlashTaskbar()
+    /// <summary>メイン画面のタスクバーボタンを点滅させる。画面スレッドで呼ぶ（YTNotifier の通知ウィンドウ側からも使う）</summary>
+    internal static void FlashTaskbar()
     {
         var win = System.Windows.Application.Current?.MainWindow;
         if (win == null) return;
@@ -244,7 +242,7 @@ public static class NotificationService
             {
                 // ─── デフォルト通知 ──────────────────────────────────────
                 await AddChannelIconAsync(builder, channelThumbnailUrl, tempFiles).ConfigureAwait(false);
-                builder.AddText($"{channelName}  [{kindLabel}]");
+                builder.AddText(string.Format(AppConstants.NotificationHeaderFormat, channelName, kindLabel));
                 builder.AddText(videoTitle);
             }
 
@@ -295,11 +293,11 @@ public static class NotificationService
     {
         try
         {
-            var resumeStr = resumeAt.ToString("HH:mm");
+            var resumeStr = resumeAt.ToString(AppConstants.QuotaExceededResumeTimeFormat);
             new ToastContentBuilder()
                 .AddArgument("url", BaseUrl)
-                .AddText("チェック回数の上限に到達しました。")
-                .AddText($"{resumeStr} まで監視が止まります。")
+                .AddText(AppConstants.QuotaExceededNotificationTitle)
+                .AddText(string.Format(AppConstants.QuotaExceededNotificationBodyFormat, resumeStr))
                 .AddAudio(null, silent: true)
                 .Show();
         }
@@ -317,7 +315,7 @@ public static class NotificationService
             new ToastContentBuilder()
                 .AddArgument(ToastArgChannelId, channelId)
                 .AddText(channelName)
-                .AddText(ChannelRecoveredMessage)
+                .AddText(AppConstants.ChannelRecoveredNotificationMessage)
                 .AddAudio(null, silent: true)
                 .Show();
         }
@@ -326,8 +324,6 @@ public static class NotificationService
             AppLogger.Log(LogMsg.NotifyFailed, null, ex.Message);
         }
     }
-
-    private const string TestNotificationBodyText = "通知テスト：正常に動作しています";
 
     /// <summary>テスト通知を表示する（通知スタイルに従う）</summary>
     public static void ShowTestNotification(SettingsService settingsService)
@@ -352,8 +348,8 @@ public static class NotificationService
                             ToastGenericAppLogoCrop.Circle);
                     }
                     builder.AddAttributionText(AppConstants.AppName);
-                    builder.AddText("[テスト]");
-                    builder.AddText(TestNotificationBodyText);
+                    builder.AddText(string.Format(AppConstants.NotificationKindTagFormat, AppConstants.TestNotificationKindLabel));
+                    builder.AddText(AppConstants.TestNotificationBodyText);
                 }
                 else
                 {
@@ -361,8 +357,8 @@ public static class NotificationService
                         builder.AddAppLogoOverride(
                             new Uri(ToFileUri(iconPath)),
                             ToastGenericAppLogoCrop.Circle);
-                    builder.AddText($"{AppConstants.AppName}  [テスト]");
-                    builder.AddText(TestNotificationBodyText);
+                    builder.AddText(string.Format(AppConstants.NotificationHeaderFormat, AppConstants.AppName, AppConstants.TestNotificationKindLabel));
+                    builder.AddText(AppConstants.TestNotificationBodyText);
                 }
 
                 builder.AddAudio(null, silent: true);

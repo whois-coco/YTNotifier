@@ -96,6 +96,12 @@ public partial class MonitorService
     public event Action? QuotaUpdated;
     public event Action? NetworkCheckRequested;
 
+    /// <summary>
+    /// 動画を通知した（トースト・音だけ・ミュート中のいずれの経路でも、通知済みとして記録した）ときに、チャンネルと動画を渡して発火する。
+    /// 通知済みの重複として弾いた場合は発火しない。並列のチャンネルチェックから呼び出し元のスレッドで発火する
+    /// </summary>
+    public event Action<ChannelInfo, VideoInfo>? VideoNotified;
+
     public void NotifyQuotaUpdated() => QuotaUpdated?.Invoke();
     public bool IsRunning => _isRunning;
     public DateTime? QuotaSuspendedUntil { get { lock (_quotaLock) return _quotaSuspendedUntil; } }

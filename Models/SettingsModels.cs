@@ -38,6 +38,11 @@ public class AppSettings
     [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
     public ToastStyle ToastStyle { get; set; } = ToastStyle.Standard;
 
+    /// <summary>通知方法（YTNotifier の通知ウィンドウ／Windows のトースト）。設定ファイルに項目がなければトースト</summary>
+    [JsonProperty("notificationDisplayMode")]
+    [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+    public NotificationDisplayMode NotificationDisplayMode { get; set; } = NotificationDisplayMode.Toast;
+
     /// <summary>全チャンネル共通: 待機所（upcoming）通知のグローバルON/OFF（廃止・移行用に読み取りのみ）</summary>
     [JsonProperty("globalNotifyUpcoming")]
     public bool GlobalNotifyUpcoming { get; set; } = true;
@@ -133,6 +138,13 @@ public enum ToastStyle
 {
     Standard,      // デフォルト通知（チャンネルアイコン＋動画情報）
     Thumbnail      // サムネイル通知（サムネイル大表示＋チャンネル名＋種別＋タイトル）
+}
+
+/// <summary>通知方法</summary>
+public enum NotificationDisplayMode
+{
+    AppWindow,     // YTNotifier の通知ウィンドウ（メイン画面内）
+    Toast          // Windows の通知（トースト）
 }
 
 /// <summary>ウィンドウ色（テーマ）。Themes/ の12テーマに対応する</summary>

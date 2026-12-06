@@ -56,7 +56,7 @@ internal static class AppConstants
     /// <summary>1週間の日数</summary>
     public const int DaysPerWeek = 7;
 
-    /// <summary>ログ保持期間の「無制限」（削除しない）を表す値</summary>
+    /// <summary>ログ保存期間の「無制限」（削除しない）を表す値</summary>
     public const int LogRetentionUnlimitedDays = -1;
 
     /// <summary>時間指定の監視間隔で「30秒」を表す保存値（IntervalMinutes == 0）</summary>
@@ -85,6 +85,35 @@ internal static class AppConstants
 
     /// <summary>「カテゴリを移動」メニューの、未分類へ移す項目の表記（値は「（未分類）」）</summary>
     public const string UncategorizedMenuLabel = "(" + UncategorizedLabel + ")";
+
+    // ===== 通知の文言（トースト通知と YTNotifier の通知ウィンドウの双方で使う） =====
+
+    /// <summary>埋め込みリソースのアプリアイコン（PNG）の場所</summary>
+    public const string AppIconPngPackUri = "pack://application:,,,/Resources/app.png";
+
+    /// <summary>デフォルト通知の見出しの書式（{0}=チャンネル名など {1}=種別）</summary>
+    public const string NotificationHeaderFormat = "{0}  [{1}]";
+
+    /// <summary>サムネイル通知の種別表記の書式（{0}=種別）。テスト通知で使う</summary>
+    public const string NotificationKindTagFormat = "[{0}]";
+
+    /// <summary>テスト通知の種別</summary>
+    public const string TestNotificationKindLabel = "テスト";
+
+    /// <summary>テスト通知の本文</summary>
+    public const string TestNotificationBodyText = "通知テスト：正常に動作しています";
+
+    /// <summary>チェック回数の上限到達通知の1行目</summary>
+    public const string QuotaExceededNotificationTitle = "チェック回数の上限に到達しました。";
+
+    /// <summary>チェック回数の上限到達通知の2行目の書式（{0}=再開時刻）</summary>
+    public const string QuotaExceededNotificationBodyFormat = "{0} まで監視が止まります。";
+
+    /// <summary>チェック回数の上限到達通知の再開時刻の書式</summary>
+    public const string QuotaExceededResumeTimeFormat = "HH:mm";
+
+    /// <summary>チャンネル復旧通知の本文</summary>
+    public const string ChannelRecoveredNotificationMessage = "チャンネルが再び利用可能になりました。";
 
     /// <summary>
     /// プラグイン拡張リージョンID → 設定画面・ログで見せる日本語名。

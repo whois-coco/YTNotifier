@@ -23,6 +23,7 @@ public partial class App : System.Windows.Application
     private SettingsService? _settingsService;
     private LoggerService? _loggerService;
     private NotifiedRecordService? _notifiedRecordService;
+    private NotificationHistoryService? _notificationHistoryService;
     private PluginBridge? _pluginBridge;
     private MonitorService? _monitorService;
 
@@ -123,7 +124,7 @@ public partial class App : System.Windows.Application
 
         StartLoggingAndPluginServices(_settingsService, _loggerService);
 
-        CreateMonitorServiceAndTrayIcon(_settingsService, _notifiedRecordService);
+        CreateMonitorServiceAndTrayIcon(_settingsService, _notifiedRecordService, _notificationHistoryService);
 
         // APIキー未設定の初回起動時はセットアップウィンドウを先に表示
         if (string.IsNullOrEmpty(_settingsService.Settings.ApiKey))
@@ -185,10 +186,10 @@ public partial class App : System.Windows.Application
     }
 
     /// <summary>
-    /// 設定を読み込み（必要なら自動復元）、通知記録サービスを作って登録し、旧バージョンの残りファイル等を掃除する。
+    /// 設定を読み込み（必要なら自動復元）、通知記録サービス・新着履歴サービスを作って登録し、旧バージョンの残りファイル等を掃除する。
     /// 失敗した場合は起動エラーを表示して終了処理（Shutdown）を呼び、false を返す
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(_notifiedRecordService))]
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(_notifiedRecordService), nameof(_notificationHistoryService))]
     private bool TryLoadSettingsAndCleanupLeftovers(SettingsService settingsService)
     {
         try
@@ -208,6 +209,11 @@ public partial class App : System.Windows.Application
             _notifiedRecordService = new NotifiedRecordService(settingsService, TimeProvider.System);
             NotifiedRecordService.RegisterInstance(_notifiedRecordService);
             _notifiedRecordService.Load();
+
+            // 新着履歴サービスを作って登録し、新着履歴を読み込む（ファイルがない・壊れている場合は空で始まる）
+            _notificationHistoryService = new NotificationHistoryService(settingsService, TimeProvider.System);
+            NotificationHistoryService.RegisterInstance(_notificationHistoryService);
+            _notificationHistoryService.Load();
 
             // 現行は画像をメモリキャッシュのみで扱う。旧バージョンが %APPDATA% に残した画像ディスクキャッシュを掃除する
             ImageCacheService.CleanupLegacyDiskCache(settingsService.AppDataDir);
@@ -239,13 +245,16 @@ public partial class App : System.Windows.Application
         _pluginBridge.Start();
     }
 
-    /// <summary>監視サービスを作って登録し、続けてシステムトレイアイコンを初期化する</summary>
+    /// <summary>監視サービスを作って新着履歴へつないでから登録し、続けてシステムトレイアイコンを初期化する</summary>
     [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_monitorService))]
-    private void CreateMonitorServiceAndTrayIcon(SettingsService settingsService, NotifiedRecordService notifiedRecordService)
+    private void CreateMonitorServiceAndTrayIcon(SettingsService settingsService, NotifiedRecordService notifiedRecordService, NotificationHistoryService notificationHistoryService)
     {
         // 監視サービスを作り、通知クリックの受け付けを始めてから登録する（受け付けの開始はトレイアイコンを作る直前より早めない）
         var youtubeApiClient = new YouTubeApiClient(settingsService);
         _monitorService = new MonitorService(youtubeApiClient, settingsService, notifiedRecordService, new NotificationSender(settingsService), TimeProvider.System);
+
+        // 動画を通知したら新着履歴へ追加する
+        _monitorService.VideoNotified += notificationHistoryService.Add;
         _monitorService.StartToastActivation();
         MonitorService.RegisterInstance(_monitorService);
 

@@ -442,5 +442,8 @@ public partial class MonitorService
 
         // トースト・音のどちらの経路も「通知1回」として記録する
         _notifiedRecordService.Record(video.VideoId, video.Kind, video.IsUpcoming);
+
+        // 新着履歴などへ「通知した」ことを知らせる（デスクトップ通知OFFの経路でも知らせる）
+        VideoNotified?.Invoke(channel, video);
     }
 }

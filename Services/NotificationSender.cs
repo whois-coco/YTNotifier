@@ -4,7 +4,8 @@ using YTNotifier.Models;
 namespace YTNotifier.Services;
 
 /// <summary>
-/// 監視サービスの送り口の本物の実装。NotificationService の同名の静的メソッドをそのまま呼ぶ。
+/// 監視サービスの送り口の本物の実装。設定の「通知方法」に応じて、
+/// トースト（NotificationService の同名の静的メソッド）か YTNotifier の通知ウィンドウ（AppNotificationPresenter）へ振り分ける。
 /// </summary>
 internal sealed class NotificationSender : INotificationSender
 {
@@ -15,12 +16,24 @@ internal sealed class NotificationSender : INotificationSender
         _settingsService = settingsService;
     }
 
+    /// <summary>通知方法がトーストか（毎回その時点の設定を読む）</summary>
+    private bool UsesToast => _settingsService.Settings.NotificationDisplayMode == NotificationDisplayMode.Toast;
+
     public Task ShowVideoNotificationAsync(
         string channelName, string videoTitle, string kindLabel, string videoUrl,
         string channelId, VideoKind kind, string? channelThumbnailUrl, string? videoThumbnailUrl)
-        => NotificationService.ShowVideoNotificationAsync(
+    {
+        if (UsesToast)
+        {
+            return NotificationService.ShowVideoNotificationAsync(
+                _settingsService, channelName, videoTitle, kindLabel, videoUrl,
+                channelId, kind, channelThumbnailUrl, videoThumbnailUrl);
+        }
+
+        return AppNotificationPresenter.Instance.ShowVideoNotificationAsync(
             _settingsService, channelName, videoTitle, kindLabel, videoUrl,
             channelId, kind, channelThumbnailUrl, videoThumbnailUrl);
+    }
 
     public void PlaySound(VideoKind kind) => NotificationService.PlaySound(_settingsService, kind);
 
@@ -31,11 +44,27 @@ internal sealed class NotificationSender : INotificationSender
     public void ShowQuotaExceededNotification(DateTime resumeAt)
     {
         Application.Current?.Dispatcher.InvokeAsync(() =>
-            NotificationService.ShowQuotaExceededNotification(resumeAt));
+        {
+            if (UsesToast)
+                NotificationService.ShowQuotaExceededNotification(resumeAt);
+            else
+                AppNotificationPresenter.Instance.ShowQuotaExceededNotification(resumeAt);
+        });
     }
 
     public void ShowChannelRecoveredNotification(string channelName, string channelId)
-        => NotificationService.ShowChannelRecoveredNotification(channelName, channelId);
+    {
+        if (UsesToast)
+            NotificationService.ShowChannelRecoveredNotification(channelName, channelId);
+        else
+            AppNotificationPresenter.Instance.ShowChannelRecoveredNotification(channelName, channelId);
+    }
 
-    public void ShowTestNotification() => NotificationService.ShowTestNotification(_settingsService);
+    public void ShowTestNotification()
+    {
+        if (UsesToast)
+            NotificationService.ShowTestNotification(_settingsService);
+        else
+            AppNotificationPresenter.Instance.ShowTestNotification(_settingsService);
+    }
 }
