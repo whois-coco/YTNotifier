@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 本体（YTNotifier）の自動テスト一式。本体フォルダ内に置き、本体側の csproj ではビルド対象から除外している。
+       ソリューションファイルには追加しない。
+       実行：本体フォルダで dotnet test に Tests\YTNotifier.Tests.csproj を渡す -->
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>YTNotifier.Tests</RootNamespace>
+    <AssemblyName>YTNotifier.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- 本体の参照先パッケージが古い System.Drawing.Common（脆弱性警告 NU1904 の対象）を要求する。
+         本体と同じく Windows フォームの枠組みを参照し、枠組み側の新しい版で置き換えさせる -->
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YTNotifier.csproj" />
+  </ItemGroup>
+
+  <!-- 暗号化の互換性テスト用の固定データ（変更前のコードで作った保存ファイル）。テストの出力先へコピーする -->
+  <ItemGroup>
+    <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
