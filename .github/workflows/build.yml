@@ -1,0 +1,29 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: ソースの取得
+        uses: actions/checkout@v4
+
+      - name: .NET 11 の準備
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: クリーンビルド（本体）
+        run: |
+          dotnet clean YTNotifier.csproj --nologo -v q
+          dotnet build YTNotifier.csproj -c Debug --nologo -v q
+
+      - name: 自動テスト
+        run: dotnet test Tests/YTNotifier.Tests.csproj -c Debug --nologo
